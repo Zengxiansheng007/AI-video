@@ -37,6 +37,8 @@ description: "Use when asked to analyze a local video or Bilibili desktop offlin
 
 - **同片追问和换版**　按照[复用与重查](references/reuse.md)重新核对授权、原件、音轨和字幕。只复用本次范围内已经核实的内容，补齐缺失的首尾和原声。
 
+- **真人或动画短剧**　按[动作与发声者核验](references/drama.md)逐帧核对方向、停顿与交接。分别标注主画面、小窗和发声者，区分播放顺序、故事时间与推断。
+
 ## Validation
 
 - 从报告反查关键结论对应的原帧或原声。反转、归属、因果、关键参数和操作结果独立复核，两个同源引擎的相同图片只算一份证据。抽查摘要省略的事件能否回查。
