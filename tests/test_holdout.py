@@ -127,15 +127,19 @@ class Holdout(unittest.TestCase):
         return rows
 
     def test_pair_before_medians_with_linked_review_failed_attempt_and_side_tasks(self):
-        rows = self.run_batch()
-        rows.extend([dict(rows[0], stage=kind, id=kind, session=kind, meter=kind) for kind in ("clip", "version", "reuse")])
+        rows = self.measured_batch()
+        del self.reviews
+        rows.extend(dict(rows[0], stage=kind, id=kind, session=kind, meter=kind, archive=kind, capture=kind)
+                    for kind in ("clip", "version", "reuse"))
         rows.insert(0, dict(rows[0], id="failed", status="failed", reason="timeout", meter="failure",
-                            session="failure",
+                            session="failure", archive="failed", capture="failed",
                             usage=dict(input_tokens=1, output_tokens=0)))
         rows[1]["billing"] = dict(rows[1]["billing"], review="separate")
         rows.append(dict(rows[1], id="review", stage="review", charge_to="G-1-full", meter="review",
                          usage=dict(input_tokens=4, output_tokens=1)))
         rows.append(dict(rows[1], id="detail", stage="extra", included_in="G-1-full"))
+        for row in rows:
+            self.seal(row)
         result = self.report()
         g = result["routes"]["G"]
         self.assertEqual([r["visible"]["total"] for r in g["rounds"]], [112, 124, 56])
@@ -145,16 +149,17 @@ class Holdout(unittest.TestCase):
         self.assertEqual(result["accounting"]["usage"]["failed"], 1)
         self.assertEqual(g["status"], "unverified")
         rows[0]["usage"] = None
+        self.seal(rows[0])
         result = self.report()
         self.assertIsNone(result["routes"]["G"]["cycle_stats"])
         self.assertIn("failed", result["accounting"]["unknown_ids"])
 
     def test_linked_side_task_costs_stay_out_of_cycles_and_count_only_once(self):
         self.rules["conditions"]["allow_clip"] = True
-        rows = self.run_batch()
+        rows = self.measured_batch()
         for index, (task, charge) in enumerate(zip(("clip", "version", "reuse"),
                                                    ("plugin", "extra", "review")), 1):
-            parent = dict(rows[0], id=task, stage=task, session=task, meter=task,
+            parent = dict(rows[0], id=task, stage=task, session=task, meter=task, archive=task, capture=task,
                           billing=dict(rows[0]["billing"], **{charge: "separate"}),
                           plugin=["plugin"] if charge == "plugin" else [])
             child = dict(rows[0], id=charge, stage=charge, charge_to=task, meter=charge,
@@ -162,6 +167,8 @@ class Holdout(unittest.TestCase):
             if charge == "plugin":
                 child.update(kind="analysis", range=[0, 2])
             rows.extend([parent, child, dict(rows[0], stage="extra", id=task+"-detail", included_in=task)])
+            for row in rows[-3:]:
+                self.seal(row)
         report = self.report()
         for task, total, elapsed in (("clip", 104, 6), ("version", 105, 7), ("reuse", 106, 8)):
             self.assertEqual(report["side_tasks"][task]["total"], total)
@@ -333,8 +340,10 @@ class Holdout(unittest.TestCase):
                     route="G", trial=1, range=[0, 5], status="ok", seconds=1, cost=0,
                     complete=True, basis="increment", meter="clip-log", maintenance="base", usage=None)
         rows.append(call)
+        self.seal(call)
         self.assertEqual(self.report()["qualified"], ["H"])
         call["usage"] = dict(input_tokens=3, output_tokens=1)
+        self.seal(call)
         self.assertEqual(self.report()["qualified"], ["G", "H"])
         call["range"] = [0, 10]
         self.assertIn("plugin", self.report(ok=False))
@@ -359,11 +368,79 @@ class Holdout(unittest.TestCase):
         self.assertIn("comic_changes", report["unverified"])
         self.assertEqual(report["missing_samples"]["drama"], ["normal", "hard", "holdout"])
 
-    def test_incomplete_or_cumulative_metering_never_leaks_into_cycle_or_group_totals(self):
+    def test_cumulative_reading_is_traceable_but_excluded_from_all_usage_sums(self):
+        rows = self.measured_batch()
+        rows[0]["basis"] = "cumulative"
+        self.seal(rows[0])
+        data = self.report()["accounting"]
+        self.assertIsNone(data["usage"]["total"])
+        self.assertEqual(data["usage"]["known_total"], 470)
+        self.assertIsNone(data["stages"]["full"]["total"])
+        self.assertEqual(data["stages"]["full"]["known_total"], 230)
+        self.assertEqual(data["stages"]["follow"]["total"], 240)
+        for aggregate in (data["usage"], data["stages"]["full"]):
+            for field in ("input_tokens", "output_tokens", "cached_input_tokens", "reasoning_output_tokens"):
+                self.assertIsNone(aggregate[field])
+        self.assertEqual(data["unknown_ids"], ["G-1-full"])
+        self.assertEqual(data["attempts"][0]["basis"], "cumulative")
+        self.assertEqual(data["attempts"][0]["usage"], rows[0]["usage"])
+        self.assertIsNone(data["attempts"][0]["total"])
+
+    def test_gaps_in_billing_or_receipts_are_excluded_before_aggregating(self):
+        rows = self.measured_batch()
+        rows[0]["complete"] = False
+        rows[6]["billing"]["tools"] = "unknown"
+        rows[8]["seconds"] = None
+        for row in (rows[0], rows[6], rows[8]):
+            self.seal(row)
+        self.seal(rows[2], cost=1)
+        data = self.report()["accounting"]
+        self.assertIsNone(data["usage"]["total"])
+        self.assertEqual(data["usage"]["known_total"], 304)
+        self.assertEqual(data["stages"]["full"]["known_total"], 64)
+        self.assertEqual(data["stages"]["follow"]["total"], 240)
+        self.assertEqual(set(data["unknown_ids"]), {"G-1-full", "H-1-full", "G-2-full", "G-3-full"})
+
+    def test_missing_seals_block_only_the_affected_cycles_and_side_tasks(self):
+        rows = self.measured_batch()
+        rows[0].pop("log")
+        clip = dict(rows[0], id="clip", stage="clip", meter="clip", session="clip",
+                    archive="clip", capture="clip")
+        rows.append(clip)
+        report = self.report()
+        self.assertEqual(report["qualified"], ["H"])
+        self.assertIsNone(report["routes"]["G"]["cycle_stats"])
+        self.assertEqual(report["routes"]["H"]["cycle_stats"]["median"], 106)
+        self.assertIsNone(report["accounting"]["usage"]["total"])
+        self.assertEqual(report["accounting"]["usage"]["known_total"], 470)
+        first = report["routes"]["G"]["rounds"][0]
+        self.assertIn("missing_proof", first["limits"])
+        for task in (first["visible"], report["side_tasks"]["clip"]):
+            self.assertTrue(task["missing_proof"])
+            self.assertFalse(task["measured"])
+            for field in ("total", "seconds", "cost"):
+                self.assertIsNone(task[field])
+
+    def test_unsealed_ledger_retains_readings_without_claiming_verified_cost(self):
         rows = self.run_batch()
+        report = self.report()
+        self.assertEqual(report["qualified"], [])
+        self.assertIsNone(report["accounting"]["usage"]["total"])
+        self.assertIsNone(report["accounting"]["usage"]["known_total"])
+        self.assertEqual(report["accounting"]["attempts"][0]["usage"], rows[0]["usage"])
+        for route in report["routes"].values():
+            self.assertIsNone(route["cycle_stats"])
+            for item in route["rounds"]:
+                self.assertIn("missing_proof", item["limits"])
+                self.assertFalse(item["visible"]["measured"])
+
+    def test_incomplete_or_cumulative_metering_never_leaks_into_cycle_or_group_totals(self):
+        rows = self.measured_batch()
         rows[0]["basis"] = "cumulative"
         rows[7]["complete"] = False
         rows[8]["billing"]["tools"] = "unknown"
+        for row in (rows[0], rows[7], rows[8]):
+            self.seal(row)
         report = self.report()
         self.assertIsNone(report["routes"]["G"]["cycle_stats"])
         self.assertEqual(report["routes"]["H"]["cycle_stats"]["median"], 106)
