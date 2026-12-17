@@ -35,6 +35,8 @@ description: "Use when asked to analyze a local video or Bilibili desktop offlin
 
 - **漫画与多页原文**　读[分页与核字](references/pages.md)。先扫描再分页，按实际阅读登记面、格和单帧。检查主候选及补查面。逐字问题核对原图，不把简体中文 OCR 用作日语竖排识别。
 
+- **同片追问和换版**　按照[复用与重查](references/reuse.md)重新核对授权、原件、音轨和字幕。只复用本次范围内已经核实的内容，补齐缺失的首尾和原声。
+
 ## Validation
 
 - 从报告反查关键结论对应的原帧或原声。反转、归属、因果、关键参数和操作结果独立复核，两个同源引擎的相同图片只算一份证据。抽查摘要省略的事件能否回查。
