@@ -55,7 +55,15 @@ def chronology(events, frames, allowed, sounds):
     for event in events:
         parts.append(f"## {timestamp(event['start'])}–{timestamp(event['end'])}")
         parts.append(f"{quoted(event['subject'])}　{quoted(event['change'])}")
+        if "panel" in event:
+            parts.append(f"**画面**　{quoted(event['panel'])} · {quoted(event['kind'])}")
+            if event["kind"] == "持续":
+                span = event["timing"]
+                parts.append(f"**持续**　{timestamp(span['first'])}–{timestamp(span['after'])} "
+                             f"约 {span['seconds']:.3f} 秒，按前后帧估算 "
+                             f"{span['minimum']:.3f}–{span['maximum']:.3f} 秒")
         for key, label in (("text", "原文"), ("position", "位置"), ("basis", "依据"),
+                           ("story", "故事时间"), ("story_basis", "时间依据"), ("motif", "重复动作"),
                            ("uncertainty", "未确认")):
             if event.get(key):
                 parts.append(f"**{label}**　{quoted(event[key])}")
@@ -124,6 +132,8 @@ def validate(reply, frames, run, allowed):
         raise ValueError("请记录缺口及其影响")
     elif reply["status"] == "部分完成" and not cited:
         raise ValueError("缺少支持证据，应报分析受阻")
+    from drama import check_drama
+    check_drama(reply, frames, run)
     from tutorial import check_steps
     return data, sounds, check_steps(reply, frames)
 
