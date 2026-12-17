@@ -5,6 +5,7 @@ from statistics import median
 
 FIELDS = ("input_tokens", "output_tokens", "cached_input_tokens", "reasoning_output_tokens",
           "cache_write_input_tokens")
+SIDE_TASKS = ("clip", "version", "reuse")
 
 
 def complete_sum(values):
@@ -61,6 +62,7 @@ def summarize(rows):
         by_id[row["id"]] = row
 
     counted, stages, pairs = [], defaultdict(list), defaultdict(list)
+    side = defaultdict(list)
     for row in rows:
         if "included_in" in row:
             linked(row, "included_in", by_id)
@@ -69,12 +71,15 @@ def summarize(rows):
             continue
         counted.append(row)
         stages[row["stage"]].append(row)
+        parent = row
         if "charge_to" in row:
             parent = linked(row, "charge_to", by_id)
-            if parent["stage"] not in {"full", "follow"} or row["stage"] in {"full", "follow"}:
+            if (parent["stage"] not in ("full", "follow", *SIDE_TASKS)
+                    or row["stage"] in ("full", "follow", *SIDE_TASKS)):
                 raise ValueError(f"{row['id']}: invalid charge_to")
-            pairs[cycle_key(row)].append(row)
-        elif row["stage"] in {"full", "follow"}:
+        if parent["stage"] in SIDE_TASKS:
+            side[parent["stage"]].append(row)
+        elif parent["stage"] in {"full", "follow"}:
             pairs[cycle_key(row)].append(row)
 
     cycles, groups, unpaired = [], [], []
@@ -102,6 +107,8 @@ def summarize(rows):
         stats = {k: f(totals) if None not in totals else None
                  for k, f in (("median", median), ("minimum", min), ("maximum", max))}
         groups.append(dict(case=case, route=route, n=len(totals), **stats))
+    side_tasks = {k: dict(aggregate(v), attempt_ids=[r["id"] for r in v]) for k, v in side.items()}
     return dict(usage=aggregate(counted), cycles=cycles, groups=groups, attempts=rows,
+                side_tasks=side_tasks,
                 stages={k: aggregate(v) for k, v in stages.items()}, unpaired=unpaired,
                 unknown_ids=[r["id"] for r in counted if r["total"] is None])
