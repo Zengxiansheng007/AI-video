@@ -108,6 +108,16 @@ class Drama(unittest.TestCase):
         claim["evidence"] = ["f000003"]
         self.check([event], [claim], ok=False)
 
+        # The voice may have its own event, separate from the listener on screen.
+        event["evidence"] = ["f000003"]
+        voice = dict(start=0.1, end=0.4, subject="声音", change="画外声", evidence=[key])
+        claim.update(speaker="乙", evidence=[key])
+        self.check([event, voice], [claim], ok=False)
+        self.cli("video", "finalize", self.run_dir, self.answer, ok=False)
+        claim["speaker"] = "甲"
+        self.check([event, voice], [claim])
+        self.cli("video", "finalize", self.run_dir, self.answer)
+
     def test_adjacent_subtitles_and_inset_are_independent_localized_events(self):
         one = dict(self.event(1, kind="字幕", text="没走", position="底部"), end=0.1)
         two = dict(self.event(2, kind="字幕", text="还在", position="底部"), start=0.1, end=0.2)

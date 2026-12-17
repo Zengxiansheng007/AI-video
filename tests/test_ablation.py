@@ -35,11 +35,11 @@ class Ablation(unittest.TestCase):
                          question="画面内容？", extra_cost_limit=0)
         self.rows = []
 
-    def add(self, group, trial=1, image=b"red", text="红色", used=("E", "C")):
+    def add(self, group, trial=1, image=b"red", text="红色", used=("E", "C"), key="1"):
         folder = self.root / ("" if trial == 1 else f"round{trial}") / "packs/clip" / group
         folder.mkdir(parents=True)
         (folder / "frame.png").write_bytes(image)
-        frame = dict(id="1", file="frame.png", time=2, t=0, sha256=sha(image))
+        frame = dict(id=key, file="frame.png", time=2, t=0, sha256=sha(image))
         index = write(folder / "index.json", dict(question="画面内容？", range=[2, 3], frames=[frame]))
         run = f"trial-{trial}-{group}"
         attempts = [dict(step="extract", status="ok")]
@@ -60,8 +60,8 @@ class Ablation(unittest.TestCase):
                                          log=log, source=sha(b"cut")))
         row = dict(group=group, trial=trial, run=run, session=run+"-session", version="v1",
                    settings=SETTINGS, packet_index_sha256=index, prompt_sha256=sha(b"question"),
-                   attempts=attempts, engine="local", candidates=1, sent=["1"], read=["1"],
-                   events=[dict(text=text, evidence=["1"])], gaps=[],
+                   attempts=attempts, engine="local", candidates=1, sent=[key], read=[key],
+                   events=[dict(text=text, evidence=[key])], gaps=[],
                    answer_seconds=3, usage=dict(input_tokens=10, output_tokens=2))
         self.rows.append(row)
         return row
@@ -94,6 +94,23 @@ class Ablation(unittest.TestCase):
         self.assertTrue(c["read_changed"])
         self.assertIsNone(c["fixed_missing"])
         self.assertTrue(all(pair["benefit"] is None for pair in pairs.values()))
+
+    def test_renumbering_identical_frames_never_establishes_a_gain_or_answer_change(self):
+        for trial in (1, 2, 3):
+            for group, key, tokens in (("G", "1", 10), ("N1", "renamed", 20)):
+                row = self.add(group, trial, key=key)
+                row["usage"]["input_tokens"] = tokens
+                row.update(usage_complete=True, review=dict(by="human", note="匿名核对",
+                           reviewer="A", source="test", supported=[key], missing=[], errors=[]))
+        result = self.report()
+        pair = result["pairs"]["N1"]
+        self.assertIsNone(pair["benefit"])
+        self.assertIn("same_input", pair["limits"])
+        self.assertEqual(result["same_input_variations"], [])
+        for trial in pair["trials"]:
+            self.assertFalse(trial["input_changed"])
+            self.assertFalse(trial["read_changed"])
+            self.assertFalse(trial["same_input_different_answer"])
 
     def test_no_reused_session_static_deletion_or_second_disabled_component(self):
         g, n = self.add("G"), self.add("N1")
@@ -145,7 +162,8 @@ class Ablation(unittest.TestCase):
         self.assertIsNone(item["fixed_missing"])
 
     def test_stable_only_for_three_independent_matched_holdout_trials(self):
-        review = dict(by="human", note="匿名核对", supported=["1"], missing=[], errors=[])
+        review = dict(by="human", note="匿名核对", reviewer="A", source="test",
+                      supported=["1"], missing=[], errors=[])
         for trial in [1, 2, 3]:
             g = self.add("G", trial)
             n1 = self.add("N1", trial, image=b"blue")
@@ -167,6 +185,24 @@ class Ablation(unittest.TestCase):
         n1["review"]["missing"] = ["切点"]
         self.policy["sample"] = "regression"
         self.assertIsNone(self.report()["pairs"]["N1"]["benefit"])
+
+    def test_human_label_without_reviewer_source_or_dispute_resolution_is_unverified(self):
+        for trial in (1, 2, 3):
+            for group, image in (("G", b"red"), ("N1", b"blue")):
+                row = self.add(group, trial, image=image)
+                row["review"] = dict(by="human", note="匿名核对", reviewer="A", source="test",
+                                     supported=["1"], missing=[] if group == "G" else ["切点"], errors=[])
+        complete = row["review"]
+        for missing in [dict(reviewer="", source=""), dict(reviewer=" "), dict(source=" "),
+                        dict(dispute="漏了切点？", decision="")]:
+            with self.subTest(missing=missing):
+                row["review"] = complete | missing
+                pair = self.report()["pairs"]["N1"]
+                self.assertIn("unverified", pair["limits"])
+                self.assertIsNone(pair["trials"][-1]["passed"][1])
+                self.assertIsNone(pair["benefit"])
+        row["review"]["decision"] = "确实漏了"
+        self.assertEqual(self.report()["pairs"]["N1"]["benefit"], {"fixed_missing": ["切点"]})
 
     def test_blocked_is_kept_separate_from_missing_and_unverified(self):
         g = self.add("G")

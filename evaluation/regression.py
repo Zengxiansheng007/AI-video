@@ -1,12 +1,31 @@
 """Read-only regression report for the two old cohorts. Never runs a respondent."""
 import hashlib
 import json
+import re
 from collections import Counter
+from dataclasses import dataclass
 from decimal import Decimal
 
 from blind import seconds
-from grading import distances
+from grading import distances, resolved
 from history import load
+
+
+@dataclass(frozen=True)
+class Task:
+    count: int
+    window: bool = False
+    clip: bool = False
+    follows: str | None = None
+
+    @property
+    def trials(self):
+        return (0,) if self.window else (1, 2, 3)
+
+
+TASKS = {kind + case: task for case, count in zip("MRT", (4, 7, 7))
+         for kind, task in (("W", Task(count, window=True)), ("P", Task(6, clip=True)),
+                            ("X", Task(6)), ("F", Task(1, follows="X" + case)))}
 
 
 def local(root, name):
@@ -30,15 +49,16 @@ def inputs(root, task, spec):
     packet = json.loads(checked(root, spec["packet"], spec["packet_sha256"]))
     origin = seconds(spec["origin"])
     span = spec["span"]
-    expected = [origin, origin + 12] if task.startswith("P") else [0, media["duration"]]
+    mode = TASKS[task]
+    expected = [origin, origin + 12] if mode.clip else [0, media["duration"]]
     if (any(record["version"] != spec["version"] for record in (media, index, packet))
             or media["sha256"] != spec["video"] or media["audio_sha256"] != spec["audio_track"]
             or span != media["range"] or span != index["range"] or span != expected
-            or packet["origin"] != origin or (not task.startswith("P") and origin != 0)
-            or len(spec["questions"]) != (1 if task[0] == "W" else len(spec["rules"]))
+            or packet["origin"] != origin or (not mode.clip and origin != 0)
+            or len(spec["questions"]) != (1 if mode.window else mode.count)
             or not all(q.strip() for q in spec["questions"]) or spec["questions"] != packet["questions"]):
         raise ValueError(f"{task}: task or source mismatch")
-    scope = spec["scope"] if task[0] == "W" else span
+    scope = spec["scope"] if mode.window else span
     if not span[0] <= scope[0] < scope[1] <= span[1]:
         raise ValueError("invalid scope")
     pts = set(index["pts"])
@@ -87,6 +107,18 @@ def listening(root, spec, paper):
                for x in data["items"])
 
 
+def contains_literal(text, literal):
+    if not literal.strip():
+        return False
+    if not re.match(r"[+\-−]?\d", literal):
+        return literal in text
+    # Chinese text can touch a quantity on either side. Keep numeric and unit boundaries.
+    pattern = r"(?<![\d.+\-−])" + re.escape(literal)
+    if re.search(r"[\dA-Za-z%％]$", literal):
+        pattern += r"(?![\dA-Za-z%％]|\.\d)"
+    return re.search(pattern, text) is not None
+
+
 def assess(rule, answer, review, spec, cells, window):
     labels = list(map(seconds, review["direct"]))
     errors = []
@@ -110,11 +142,11 @@ def assess(rule, answer, review, spec, cells, window):
         errors.append("missing review")
     else:
         errors.extend(review["errors"])
-    if review.get("dispute") and not review.get("decision", "").strip():
+    if not resolved(review):
         errors.append("disputed")
     if review.get("unsupported") != []:
         errors.append("unsupported")
-    if any(not x.strip() or x not in text for x in rule.get("literals", [])):
+    if any(not contains_literal(text, x) for x in rule.get("literals", [])):
         errors.append("literal")
     if rule.get("motion") and not any(sum(Decimal(str(a)) <= t < Decimal(str(b)) for t in direct) >= 2
                                       for a, b in windows):
@@ -132,27 +164,27 @@ def assess(rule, answer, review, spec, cells, window):
 def receipts(root, current, tasks):
     documents = {key: json.loads(checked(root, paper["receipt"], paper["sha256"]))
                  for key, paper in current.items()}
-    seen = Counter(session for key, doc in documents.items() if not key.startswith("W")
+    trials = {task + str(i): mode for task, mode in TASKS.items() for i in mode.trials}
+    if not documents.keys() <= trials.keys():
+        raise ValueError("unexpected trials")
+    seen = Counter(session for key, doc in documents.items() if not trials[key].window
                    for session in doc["sessions"])
     invalid = set()
     for key, doc in documents.items():
-        task = key[:2]
-        if task not in tasks or key not in {task + i for i in ("0" if task[0] == "W" else "123")}:
-            raise ValueError("unexpected trials")
-        spec = tasks[task]
-        prior = "X" + key[1:] if key[0] == "F" else None
+        spec, mode = tasks[key[:2]], trials[key]
+        prior = mode.follows + key[-1] if mode.follows else None
         sessions = doc["sessions"]
         if (doc["key"] != key or doc["version"] != spec["version"] or doc["prior"] != prior
                 or doc["packet"] != spec["packet_sha256"] or doc["code"] != 0 or doc["tools"] != []
-                or (task[0] != "W" and (len(sessions) != 1 or not sessions[0].strip()
-                                       or seen[sessions[0]] != 1))):
+                or (not mode.window and (len(sessions) != 1 or not sessions[0].strip()
+                                         or seen[sessions[0]] != 1))):
             invalid.add(key)
         if len(doc["answers"]) > len(spec["rules"]) or len(current[key]["reviews"]) > len(spec["rules"]):
             raise ValueError(f"{key}: too many responses")
     for key in documents:
-        if key.startswith("F"):
-            prior = "X" + key[1:]
-            if prior in invalid or prior not in documents or len(documents[prior]["answers"]) != 6:
+        if parent := trials[key].follows:
+            prior = parent + key[-1]
+            if prior in invalid or prior not in documents or len(documents[prior]["answers"]) != TASKS[parent].count:
                 invalid.add(key)
     return documents, invalid
 
@@ -172,8 +204,7 @@ def regression(path, pin, ledger):
     root = path.resolve().parent
     reference = json.loads(checked(root, path.name, pin))
     tasks = reference["tasks"]
-    counts = {kind + case: n for case, w in zip("MRT", (4, 7, 7))
-              for kind, n in (("W", w), ("P", 6), ("X", 6), ("F", 1))}
+    counts = {key: mode.count for key, mode in TASKS.items()}
     if not reference["reference"].strip() or {k: len(v["rules"]) for k, v in tasks.items()} != counts:
         raise ValueError("incomplete reference")
     current = ledger["current"]
@@ -187,16 +218,16 @@ def regression(path, pin, ledger):
                        for t, c in packets[follow].items())):
             raise ValueError("inconsistent follow-up or clip source")
     rows, rounds, unresolved = {}, {}, []
-    for task in counts:
+    for task, mode in TASKS.items():
         spec = tasks[task]
         cells = packets[task]
-        for trial in ([0] if task.startswith("W") else [1, 2, 3]):
+        for trial in mode.trials:
             key = task + str(trial)
-            group = "X" + key[1:] if key.startswith("F") else key
+            group = (mode.follows or task) + str(trial)
             total = rounds.setdefault(group, dict(correct=0, required=0))
             paper, receipt = current.get(key), documents.get(key)
             window = None
-            if task.startswith("W") and paper:
+            if mode.window and paper:
                 window = {k: v for k, v in paper.items() if k != "reviews"}
                 window["matched"] = listening(root, spec, paper)
             for i, rule in enumerate(spec["rules"]):
@@ -206,7 +237,7 @@ def regression(path, pin, ledger):
                     result["errors"].append("identity")
                     result["correct"] = False
                 rows[uid] = dict(task=task, trial=trial, version=spec["version"], rule=rule,
-                                 question=spec["questions"][0 if task[0] == "W" else i],
+                                 question=spec["questions"][0 if mode.window else i],
                                  reference=reference["reference"], listening=window, **result)
                 total["required"] += 1
                 total["correct"] += int(result["correct"])
