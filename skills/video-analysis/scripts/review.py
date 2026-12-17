@@ -5,6 +5,7 @@ import re
 import sys
 import uuid
 
+import audio
 from evidence import check_range, load, quoted, save
 from media import execute, input_args, local_path, probe, sha256, verify_sources
 
@@ -28,7 +29,7 @@ def reserve(gap, **attempt):
     return attempt
 
 
-def start(run, args, gap):
+def start(run, args, gap, media):
     if args.method in ("burst", "listen", "transcribe"):
         if args.frame or args.box:
             raise ValueError("按时间补看不接收帧号和像素框")
@@ -40,7 +41,9 @@ def start(run, args, gap):
             result = extract(args)
             attempt["frames"] = result["frames"]
             return result
-        return {"range": bounds}
+        result = audio.extract(run, media, bounds)
+        attempt["audio_id"] = result["id"]
+        return result
     if args.start is not None or args.end is not None or (args.box and args.method != "crop"):
         raise ValueError("按帧号取图，仅裁剪接收像素框")
     frame, path = frame_in(run, args.frame, gap["range"])
@@ -110,6 +113,19 @@ def cleanup(run, attempt):
         clip.unlink()
 
 
+def close_sound(run, attempt, reason, gain=False, solved=False):
+    media = load(run / "media.json")
+    data = audio.ledger(run, media)
+    key = attempt["audio_id"]
+    clip = data["clips"][key]
+    notes = [item for item in data["items"] if item["clip"] == key]
+    if gain and not notes and (attempt["method"] == "listen" or not clip.get("asr") or solved):
+        raise ValueError("缺少本次核听依据，转写仅可辅助定位")
+    attempt["heard"] = [item["id"] for item in notes]
+    if clip["pending"]:
+        audio.discard(run, media, key, reason)
+
+
 def finish(run, args, gap):
     if gap["status"] != "补看中":
         raise ValueError("没有进行中的补看")
@@ -120,10 +136,13 @@ def finish(run, args, gap):
         raise ValueError("相同证据不算新增")
     if not args.impact.strip():
         raise ValueError("请说明影响")
+    if "audio_id" in attempt:
+        close_sound(run, attempt, args.impact, args.gain, args.solved)
     if args.solved and gap["high_impact"]:
         if not args.original or not args.check:
-            raise ValueError("高影响判断需独立回看原帧并记录复核依据")
-        frame_in(run, args.original, gap["range"])
+            raise ValueError("高影响判断需独立回看原帧或回听原声并记录复核依据")
+        if args.original not in attempt.get("heard", []):
+            frame_in(run, args.original, gap["range"])
         attempt.update(original=args.original, check=args.check)
     if attempt["method"] == "video":
         if not args.calls:
@@ -149,6 +168,8 @@ def pause(run, gap, reason, impact, bounds=None):
     if attempt and attempt["method"] == "video":
         cleanup(run, attempt)
         attempt["calls"] = "none"
+    elif attempt and "audio_id" in attempt:
+        close_sound(run, attempt, reason)
     elif not attempt:
         attempt = {"range": bounds or gap["range"], "method": "video" if bounds else "pause",
                    "calls": "none", "extra_cost_cny": 0}
@@ -198,10 +219,12 @@ def review(args):
         elif args.action == "clip":
             result = cut(run, args, gap, media)
         else:
-            result = start(run, args, gap)
+            result = start(run, args, gap, media)
     try:
         save(path, state)
     except OSError:
+        if "wav" in result:
+            audio.discard(run, media, result["id"], "补看记录保存失败")
         if "clip" in result:
             cleanup(run, gaps[args.id]["pending"])
         raise
@@ -229,14 +252,14 @@ def supplement(run, media, reply):
             if reply["status"] == "完整通过":
                 raise ValueError("仍有未解决的问题，不可报完整通过")
         elif gap["high_impact"] and gap["attempts"][-1]["original"] not in confirmed:
-            raise ValueError("高影响判断需在答复中引用实际复核的原帧")
+            raise ValueError("高影响判断需在答复中引用实际复核的原帧或原声")
         lines.append(f"**{gap['status']}** {quoted(gap['question'])}　{quoted(gap['reason'])}")
         for item in gap["attempts"]:
             when = item.get("time", item["range"])
             lines.append(f"- {quoted(when)} 秒　{quoted(item['method'])}　"
                          f"{quoted(item['new'] or '无新增')}　{quoted(item['impact'])}")
             if item.get("check"):
-                lines.append("原帧复核　" + quoted(item["check"]))
+                lines.append("原始证据复核　" + quoted(item["check"]))
     return lines
 
 

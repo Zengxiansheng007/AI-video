@@ -14,7 +14,7 @@ python scripts/review.py start "$run" value burst --start 3.5 --end 4
 | `frame --frame f000002`、`ocr --frame f000002` | 打开返回的原图。OCR 需另行在本机执行并核对字形，脚本只定位图片。 |
 | `crop --frame f000002 --box 10 20 120 40` | 左上角 x、y、宽、高均为像素。打开本地两倍放大图，对照原图确认位置。 |
 | `burst --start 3.5 --end 4` | 已向 coverage.json 追加原片该段的逐帧证据。按显示时间逐张核验。 |
-| `listen`、`transcribe` 加起止参数 | 只登记区间，另做本机回听或重新转写。转写不能代替核听。 |
+| `listen`、`transcribe` 加起止参数 | 返回临时 WAV、编号和原片时段。按[核听流程](audio.md)回听或本地转写，实际听到后用 `note` 标注再 `finish`。转写只能辅助定位。 |
 
 ```powershell
 python scripts/review.py finish "$run" value --gain time --new "3.7 秒后才弹出列表" --impact "还需核对勾选项"
@@ -23,7 +23,7 @@ python scripts/review.py finish "$run" value --gain fact --new "横屏右侧有�
 ```
 
 - 只有补齐事实、缩小时间、澄清归属、改变判断才分别用 `fact`、`time`、`attribution`、`change`。有效新增会清零该题的无进展次数。无新增只给 `--impact`，包括工具失败和原因。相同内容换个说法不能算进展。解决即加 `--solved`。每题连续两次无进展即停，不能改名重试。
-- 高影响判断先独立回到原始证据，在最终已确认回答中引用复核原帧号。两工具读取同图得出相同结果仍需回看。若用户前提有误，指出冲突和依据，勿顺着错误前提补写未知细节。
+- 高影响判断先独立回到原始证据，在最终已确认回答中引用复核原帧号或本次实际回听的条目编号。两工具读取同图得出相同结果仍需回看。若用户前提有误，指出冲突和依据，勿顺着错误前提补写未知细节。
 - 权限、费用或工具限制导致无法继续时用 `python scripts/review.py pause "$run" sound --reason "需要额外付费" --impact "无法核实原话"`。不产生新费用，继续其他获准工作。已暂停问题如需新授权，另开任务。
 - 用 [finalize](clip.md) 交付前结束所有尝试，按实际读取登记原帧。未解决的核心问题标分析受阻。其他未知随已核实部分交付，标部分完成。报告附逐题结果，`review.json` 留存每次新增和影响。脚本只检查记录的一致性，须自行核实语义和实际工具调用。
 
