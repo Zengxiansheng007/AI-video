@@ -23,7 +23,14 @@ def staging(parent):
             shutil.rmtree(work)
 
 
-def prepare(args):
+def requested_range(args, duration):
+    if args.last is not None and (args.start is not None or args.end is not None):
+        raise ValueError("范围冲突，末段和起止时间只能选一种")
+    start = duration - args.last if args.last is not None else (args.start or 0)
+    return check_range(start, duration if args.end is None else args.end, [0, duration])
+
+
+def prepare(args, *, cache=None):
     path, archive = local_path(args.video), local_path(args.archive)
     audio = local_path(args.audio) if args.audio else None
     subtitle = local_path(args.subtitle) if args.subtitle else None
@@ -36,10 +43,7 @@ def prepare(args):
     if not video or "duration" not in info["format"]:
         raise ValueError("缺少视频轨或有效时长，无法核实画面")
     duration = float(info["format"]["duration"])
-    if args.last is not None and (args.start is not None or args.end is not None):
-        raise ValueError("范围冲突，末段和起止时间只能选一种")
-    start = duration - args.last if args.last is not None else (args.start or 0)
-    allowed = check_range(start, duration if args.end is None else args.end, [0, duration])
+    allowed = requested_range(args, duration)
     audio_streams = probe(audio)["streams"] if audio else []
     if audio and not any(s["codec_type"] == "audio" for s in audio_streams):
         raise ValueError("外置音轨不可用")
@@ -62,6 +66,8 @@ def prepare(args):
     parent = archive / asset / media["version"][:16]
     parent.mkdir(parents=True, exist_ok=True)
     run = parent / uuid.uuid4().hex[:16]
+    if cache is not None:
+        media["cache"] = dict(cache, run_id=run.name)
     with staging(parent) as work:
         (work / "frames").mkdir()
         frames = sample(media, work / "frames", *allowed, args.step, 0)
