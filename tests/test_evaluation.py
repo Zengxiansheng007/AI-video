@@ -100,6 +100,13 @@ class Evaluation(unittest.TestCase):
         self.assertFalse(report["human_reviewed"])
         self.assertIn(dict(id=uid, field="total", csv="22", actual="20"), report["differences"])
 
+        # Missing usage must stay unknown even when the comparison CSV supplies a total.
+        raw = self.save("records/clip/c/q/1.json", record | {"usage": None})
+        report = self.call("history", self.path)
+        self.assertEqual(report["unknown_ids"], [uid])
+        self.assertIn(dict(id=uid, field="total", csv="22", actual="None"), report["differences"])
+        self.assertIsNone(json.loads(raw.read_text(encoding="utf-8"))["usage"])
+
 
     def rubric(self):
         return dict(request="最后设置成多少？能判断是谁改的吗？",

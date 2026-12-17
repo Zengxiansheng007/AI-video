@@ -47,9 +47,6 @@ def start(run, args, gap, media):
     if args.start is not None or args.end is not None or (args.box and args.method != "crop"):
         raise ValueError("按帧号取图，仅裁剪接收像素框")
     frame, path = frame_in(run, args.frame, gap["range"])
-    attempt = reserve(gap, method=args.method, time=frame["time"], box=args.box)
-    attempt.update(frame=frame["id"], range=gap["range"])
-    result = {}
     if args.method == "crop":
         if not args.box or min(args.box) < 0 or min(args.box[2:]) < 1:
             raise ValueError("需要图内的像素框 x y w h")
@@ -59,6 +56,10 @@ def start(run, args, gap, media):
             header = file.read(24)
         if x + w > int.from_bytes(header[16:20], "big") or y + h > int.from_bytes(header[20:24], "big"):
             raise ValueError("裁剪范围超出原图")
+    attempt = reserve(gap, method=args.method, time=frame["time"], box=args.box)
+    attempt.update(frame=frame["id"], range=gap["range"])
+    result = {}
+    if args.method == "crop":
         crop = run / f"crop-{uuid.uuid4().hex}.png"
         execute(["ffmpeg", "-v", "error", "-nostdin", "-n", "-protocol_whitelist", "file",
                  "-f", "png_pipe", "-i", path, "-vf", f"crop={w}:{h}:{x}:{y},scale=iw*2:ih*2", crop])
@@ -149,16 +150,20 @@ def finish(run, args, gap):
             raise ValueError("请登记实际插件调用")
         attempt.update(calls=args.calls)
         cleanup(run, attempt)
-    attempt.update(gain=args.gain, new=args.new, impact=args.impact)
+    record_attempt(gap, attempt, args.impact, args.gain, args.new, args.solved)
+    return {}
+
+
+def record_attempt(gap, attempt, impact, gain=None, new=None, solved=False):
+    attempt.update(gain=gain, new=new, impact=impact)
     gap["attempts"].append(attempt)
-    gap["misses"] = 0 if args.gain else gap.get("misses", 0) + 1
-    if args.solved:
+    gap["misses"] = 0 if gain else gap.get("misses", 0) + 1
+    if solved:
         gap.update(status="已解决", reason="证据已足")
     elif gap["misses"] >= 2:
         gap.update(status="已停止", reason="连续两次无有效新证据")
     else:
         gap["status"] = "待补看"
-    return {}
 
 
 def pause(run, gap, reason, impact, bounds=None):
@@ -216,10 +221,21 @@ def review(args):
             pause(run, gap, args.reason, args.impact)
         elif gap["status"] != "待补看":
             raise ValueError("该问题已解决、停止、暂停或正在补看")
-        elif args.action == "clip":
-            result = cut(run, args, gap, media)
         else:
-            result = start(run, args, gap, media)
+            extract = cut if args.action == "clip" else start
+            try:
+                result = extract(run, args, gap, media)
+            except (ValueError, OSError) as exc:
+                # Only reserve after argument, scope and permission checks.
+                attempt = gap.pop("pending", None)
+                if attempt is None or isinstance(exc, PermissionError):
+                    raise
+                if attempt["method"] == "video":
+                    attempt["calls"] = "none"
+                reason = str(exc) if isinstance(exc, ValueError) else "本机文件或工具不可用"
+                record_attempt(gap, attempt, f"提取失败，未取得新证据。{reason}")
+                save(path, state)
+                raise ValueError(f"{reason}。本题{gap['status']}") from exc
     try:
         save(path, state)
     except OSError:

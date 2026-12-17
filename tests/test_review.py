@@ -84,6 +84,32 @@ class Review(unittest.TestCase):
         self.assertEqual(len(entry["attempts"]), 4)
         self.assertIn("连续两次", entry["reason"])
 
+    def test_failed_extractions_count_once_per_question_and_stop_after_two(self):
+        self.gap("声音")
+        self.gap("画面")
+        self.review("start", "声音", "crop", "--frame", "f000002",
+                    "--box", "60", "30", "10", "10", ok=False)
+        self.review("start", "声音", "listen", "--start", "0", "--end", "2", ok=False)
+        args = ("--start", "2", "--end", "4")
+        missing = self.review("start", "声音", "listen", *args, ok=False)
+        self.assertIn("无音轨", missing["error"])
+        gap = read(self.folder / "review.json")["gaps"]["声音"]
+        self.assertEqual(gap["misses"], 1)
+        self.assertEqual(gap["attempts"][0]["range"], [2, 4])
+        self.assertIn("无音轨", gap["attempts"][0]["impact"])
+        repeat = self.review("start", "声音", "listen", *args, ok=False)
+        self.assertIn("相同尝试", repeat["error"])
+        self.review("clip", "声音", *args, "--with-audio", "--allow-video", ok=False)
+        self.review("start", "声音", "frame", "--frame", "f000002", ok=False)
+        gaps = read(self.folder / "review.json")["gaps"]
+        self.assertEqual(gaps["声音"]["status"], "已停止")
+        self.assertEqual(len(gaps["声音"]["attempts"]), 2)
+        self.assertEqual(gaps["画面"]["attempts"], [])
+        self.assertFalse(list(self.folder.glob("clip-*.mp4")))
+        self.review("pause", "画面", "--reason", "权限收紧", "--impact", "未复核")
+        self.deliver("部分完成")
+        self.assertIn("无音轨", (self.folder / "report.md").read_text(encoding="utf-8"))
+
     def test_plugin_input_is_a_temporary_bounded_cut_without_source_metadata(self):
         self.gap("画面")
         self.review("clip", "画面", "--start", "0", "--end", "2", "--allow-video", ok=False)
