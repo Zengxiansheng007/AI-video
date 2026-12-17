@@ -191,7 +191,7 @@ def check_audio(row, plan, bounds):
         require(any(a <= start < end <= b for a, b in sent), "audio not sent")
 
 
-def observation(row, plan, packs):
+def observation(row, plan, packs, *, group=None):
     route, scope = row["route"], row["scope"]
     require(row["version"] == plan["version"], "wrong media version")
     bounds = plan["ranges"][scope]
@@ -216,7 +216,7 @@ def observation(row, plan, packs):
     require(text(row["engine"]) and row["attempts"], "missing engine or attempts")
     require(isinstance(row["gaps"], list) and all(map(text, row["gaps"])), "missing gaps")
     check_audio(row, plan, bounds)
-    folder = packs / scope / route
+    folder = packs / scope / (group or route)
     frames = packet(folder, plan["question"], bounds)
     require(sha256(folder / "index.json") == row["packet_index_sha256"], "wrong packet digest")
     n = row["candidates"]
