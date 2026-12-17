@@ -212,6 +212,29 @@ class FollowUp(unittest.TestCase):
         self.finish(run, reply)
         self.assertEqual(read(run / "coverage.json")["audio"]["unheard"], [])
 
+    def test_full_listening_includes_unverified_gaps_inside_the_prior_range(self):
+        track = self.video.with_suffix(".wav")
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+                        "sine=f=300:d=4:r=16000", track], check=True)
+        prior = self.start("--start", "1", "--end", "2", "--audio", track)
+        voice = dict(kind="对白", speaker="甲", status="已核听", basis="模拟标注")
+        _, first = self.listen(prior, "原话", 1, 1.5, **voice)
+        ids = [first["id"]]
+        event = dict(start=1, end=1.5, subject="音轨", change="发声", evidence=ids)
+        claim = dict(status="已确认", kind="发声者", speaker="甲", answer="听到甲", evidence=ids)
+        self.finish(prior, dict(sent=[], read=[], events=[event], claims=[claim],
+                               status="部分完成", gaps=["未听后半段"]))
+        run = self.follow(prior, "--full", "--audio", track, "--listen")
+        self.assertEqual(read(run / "reuse.json")["listen"], [[0, 1], [1.5, 4]])
+        for start, end in [(0, 1), (2, 4)]:
+            ids.append(self.listen(run, "原话", start, end, **voice)[1]["id"])
+        reply = dict(sent=[], read=[], status="完整通过", gaps=[], events=[dict(event, start=0, end=4)],
+                     claims=[dict(claim, answer="全片只有甲说话")])
+        self.finish(run, reply, ok=False)
+        ids.append(self.listen(run, "原话", 1.5, 2, **voice)[1]["id"])
+        self.finish(run, reply)
+        self.assertEqual(read(run / "coverage.json")["audio"]["unverified"], [])
+
     def test_reused_audio_receipts_separate_prior_and_current_delivery(self):
         track = self.video.with_suffix(".wav")
         subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i",

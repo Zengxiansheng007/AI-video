@@ -110,12 +110,14 @@ def listening(root, spec, paper):
 def contains_literal(text, literal):
     if not literal.strip():
         return False
-    if not re.match(r"[+\-−]?\d", literal):
+    signs = re.escape("+-−＋－﹢﹣±")
+    if not re.match(rf"[{signs}]?\d", literal):
         return literal in text
     # Chinese text can touch a quantity on either side. Keep numeric and unit boundaries.
-    pattern = r"(?<![\d.+\-−])" + re.escape(literal)
+    pattern = rf"(?<![\d.．{signs}])" + re.escape(literal)
+    pattern += r"(?!\s*[/／⁄∕·⋅²³^])"
     if re.search(r"[\dA-Za-z%％]$", literal):
-        pattern += r"(?![\dA-Za-z%％]|\.\d)"
+        pattern += r"(?![\dA-Za-z%％]|[.．]\d)"
     return re.search(pattern, text) is not None
 
 
