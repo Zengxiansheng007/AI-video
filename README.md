@@ -31,4 +31,6 @@
 
 运行 `python -B -m unittest discover -s tests -v` 检查合成输入、失败分支和证据绑定。[评测说明](evaluation/README.md)介绍匿名复核、重判和按周期统计模型用量。演示、历史重放和正式验收分开记录。开发约定见 [AGENTS.md](AGENTS.md)，术语见 [GLOSSARY.md](GLOSSARY.md)。
 
+同片追问先按[复用与换版](skills/video-analysis/references/reuse.md)核对版本。[八组同题对照](evaluation/comparison.md)提供同一合成片的实测记录，供开发和验收复查。
+
 请勿在公开工单或提交中附带私人素材、账号信息或凭据。
