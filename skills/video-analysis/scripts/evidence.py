@@ -1,10 +1,9 @@
 """On-disk evidence and coverage for one request."""
 import json
 import math
-
 from pathlib import Path
 
-from media import local_path, sha256
+from media import local_path, sha256, verify_sources
 
 
 def load(path):
@@ -32,6 +31,8 @@ def quoted(text):
 
 def validate(reply, frames, run, allowed):
     sent, read = set(reply["sent"]), set(reply["read"])
+    if len(sent) != len(reply["sent"]) or len(read) != len(reply["read"]):
+        raise ValueError("已读和提交记录按证据编号去重")
     if not read <= sent <= frames.keys():
         raise ValueError("已读必须属于已提交的本次原帧")
     for key in sent:
@@ -70,15 +71,18 @@ def validate(reply, frames, run, allowed):
 
 
 def finalize(args):
-    run = local_path(args.run)
+    return record(local_path(args.run), load(local_path(args.answer)))
+
+
+def record(run, reply):
     if (run / "report.md").exists():
         raise ValueError("已归档，不覆盖此前答复")
     media = load(run / "media.json")
-    if sha256(media["source"]) != media["sha256"]:
-        raise ValueError("原件已变更，请重新建档")
+    verify_sources(media)
     coverage = load(run / "coverage.json")
     frames = {frame["id"]: frame for frame in coverage["frames"]}
-    reply = load(local_path(args.answer))
+    if media["local_only"] and (reply["sent"] or reply["read"]):
+        raise ValueError("仅本地，禁止提交任何素材")
     validate(reply, frames, run, media["range"])
     events = sorted(reply["events"], key=lambda event: event["start"])
     supported = set()
@@ -94,10 +98,15 @@ def finalize(args):
             lines.append(f"[原片 {frame['time']} 秒]({frame['path']})")
     text = [{k: e[k] for k in ("start", "end", "text", "position", "evidence")}
             for e in events if e.get("text")]
-    has_audio = any(s["codec_type"] == "audio" for s in media["streams"])
+    has_audio = bool(media["audio"]) or any(s["codec_type"] == "audio" for s in media["streams"])
     transcript = {"status": "有轨未听" if has_audio else "无音轨", "items": []}
-    usage = reply.get("usage", {"tokens": "未知"})
-    coverage.update(sent=reply["sent"], read=reply["read"], supported=sorted(supported),
+    usage = {"tokens": "未知", **reply.get("usage", {})}
+    text_ids = sorted({key for item in text for key in item["evidence"]})
+    coverage["text"] = {"status": "从画面读取" if text else "未提取", "read": text_ids,
+                        "source": "原帧", "supported": sorted(supported.intersection(text_ids))}
+    coverage["audio"] = {"status": transcript["status"], "sent": [], "read": [], "supported": []}
+    coverage["read_unknown"] = sorted(set(reply["sent"]) - set(reply["read"]))
+    coverage.update(extra_cost_cny=0, sent=reply["sent"], read=reply["read"], supported=sorted(supported),
                     claims=reply["claims"], status=reply["status"], gaps=reply["gaps"], usage=usage)
     start, end = media["range"]
     lines.extend([f"任务状态　{reply['status']}", f"问题　{quoted(media['question'])}",
@@ -105,7 +114,7 @@ def finalize(args):
                   f"声音　{transcript['status']}", "缺口与影响　" + quoted("、".join(reply["gaps"]) or "无已知关键缺口"),
                   f"本地提取 {len(frames)} 帧，提交 {len(reply['sent'])} 帧，确认读取 {len(reply['read'])} 帧。",
                   "工具　" + quoted("，".join(media["tools"].values())),
-                  "可见用量　" + quoted(json.dumps(usage, ensure_ascii=False)),
+                  "本地脚本新增费用 0 元。可见用量　" + quoted(json.dumps(usage, ensure_ascii=False)),
                   "[时间线](timeline.json) · [覆盖记录](coverage.json) · [素材版本](media.json)"])
     save(run / "timeline.json", events)
     save(run / "text.json", {"status": "按事件记录" if text else "未提取", "items": text})

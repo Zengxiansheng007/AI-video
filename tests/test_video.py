@@ -5,6 +5,8 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import uuid
+import shutil
 import unittest
 
 CLI = Path(__file__).resolve().parents[1] / "skills/video-analysis/scripts/video.py"
@@ -16,11 +18,12 @@ def read(path):
 
 class LocalVideo(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        root = Path(tmp.name)
+        root = Path(tempfile.gettempdir()) / uuid.uuid4().hex
+        root.mkdir()
+        self.addCleanup(shutil.rmtree, root)
+        (root / "source").mkdir()
         self.library = root / "library"
-        self.video = root / "重复出现红色.mp4"
+        self.video = root / "source" / "重复出现红色.mp4"
         subprocess.run([
             "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=blue:s=64x48:r=4:d=4",
             "-vf", "drawbox=c=red:t=fill:enable='lt(mod(t,2),1)'", "-c:v", "mpeg4",
@@ -118,3 +121,58 @@ class LocalVideo(unittest.TestCase):
         (run / "frames" / (a + ".png")).write_bytes(b"changed")
         self.cli("finalize", run, path, ok=False)
         self.assertFalse((run / "report.md").exists())
+
+    def test_local_only_keeps_metadata_and_derivatives_off_stdout(self):
+        result = self.prepare("--last", "1", "--local-only")
+        self.assertEqual(result["status"], "分析受阻")
+        self.assertFalse({"run", "range", "frames"} & result.keys())
+        run = next(self.library.rglob("media.json")).parent
+        self.assertTrue(read(run / "media.json")["local_only"])
+        coverage = read(run / "coverage.json")
+        self.assertEqual(coverage["extra_cost_cny"], 0)
+        self.assertEqual(coverage["sent"], [])
+        self.assertEqual(coverage["read"], [])
+        self.assertEqual(coverage["supported"], [])
+        self.assertIn("仅本地", (run / "report.md").read_text(encoding="utf-8"))
+        self.assertEqual(read(run / "text.json")["status"], "未提取")
+        self.assertLessEqual(set(f.suffix for f in run.rglob("*") if f.is_file()),
+                             {".md", ".png", ".json"})
+
+    def test_tracks_change_version_without_touching_other_archives(self):
+        audio = self.video.with_suffix(".wav")
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=d=4", audio], check=True)
+        sub = self.video.with_suffix(".srt")
+        sub.write_text("1\n00:00:02,000 --> 00:00:03,000\nred\n", encoding="utf-8")
+        args = ("--audio", audio, "--subtitle", sub, "--last", "1")
+        run = Path(self.prepare(*args)["run"])
+        media = read(run / "media.json")
+        self.assertEqual(media["audio"], str(audio.resolve()))
+        self.assertEqual(media["subtitle"], str(sub.resolve()))
+        self.assertEqual(media["audio_sha256"], hashlib.sha256(audio.read_bytes()).hexdigest())
+        sub.write_text("1\n00:00:02,000 --> 00:00:03,000\nnew\n", encoding="utf-8")
+        self.cli("extract", run, "--start", "3", "--end", "4", ok=False)
+        other = Path(self.prepare(*args)["run"])
+        self.assertNotEqual(other.parent, run.parent)
+        self.assertEqual(read(run / "media.json"), media)
+        self.cli("prepare", self.video, "--archive", self.video.parent / "nested", ok=False)
+        self.assertFalse((self.video.parent / "nested").exists())
+        self.video.write_text("ffconcat version 1.0\nfile 'other.mp4'\n", encoding="utf-8")
+        self.assertEqual(self.prepare(ok=False)["status"], "分析受阻")
+
+    def test_partial_answer_distinguishes_uncertain_reads_and_inaudible_evidence(self):
+        run = Path(self.prepare("--last", "2")["run"])
+        a, b = [f["id"] for f in read(run / "coverage.json")["frames"]]
+        event = {"start": 2, "end": 2.2, "subject": "屏幕", "change": "红色", "evidence": [a]}
+        claims = [{"status": "已确认", "answer": "红色", "evidence": [a]},
+                  {"status": "无法确认", "answer": "片尾颜色不明", "reason": "未确认读取片尾"}]
+        answer = {"sent": [a, b], "read": [a], "events": [event], "claims": claims,
+                  "gaps": ["片尾读取情况未知，无法确定最终颜色"], "status": "部分完成"}
+        path = run.parent / "answer.json"
+        path.write_text(json.dumps(answer), encoding="utf-8")
+        result = self.cli("finalize", run, path)
+        self.assertEqual(result["status"], "部分完成")
+        coverage = read(run / "coverage.json")
+        self.assertEqual(coverage["read_unknown"], [b])
+        self.assertEqual(coverage["audio"]["status"], "无音轨")
+        self.assertEqual(coverage["text"]["read"], [])
+        self.assertEqual(coverage["usage"]["tokens"], "未知")

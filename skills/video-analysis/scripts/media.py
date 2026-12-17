@@ -29,6 +29,13 @@ def sha256(path):
     return digest.hexdigest()
 
 
+def verify_sources(media):
+    for field, digest in (("source", "sha256"), ("audio", "audio_sha256"),
+                          ("subtitle", "subtitle_sha256")):
+        if media.get(field) and sha256(local_path(media[field])) != media[digest]:
+            raise ValueError("原片、音轨或字幕已变更，请重新建档")
+
+
 def execute(args):
     result = subprocess.run(args, capture_output=True, encoding="utf-8", errors="replace")
     if result.returncode:
