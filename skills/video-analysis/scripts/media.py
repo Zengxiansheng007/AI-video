@@ -1,0 +1,79 @@
+"""Read-only local media handling. Timestamps are playback seconds on the original."""
+from fractions import Fraction
+import hashlib
+import json
+from pathlib import Path
+import re
+import subprocess
+
+# Restrict the demuxer as well as the protocol. No playlists or concat manifests.
+LOCAL = ["-protocol_whitelist", "file", "-format_whitelist",
+         "mov,matroska,webm,avi,flv,mpeg,mpegts,asf,ogg,wav,mp3,aac,flac"]
+
+
+def local_path(value):
+    raw = str(value)
+    if raw.startswith(("//", "\\\\")) or re.match(r"^[a-zA-Z][\w+.-]+:", raw):
+        raise ValueError("仅接受本机路径")
+    path = Path(value).resolve()
+    if str(path).startswith(("//", "\\\\")):
+        raise ValueError("不支持网络共享")
+    return path
+
+
+def sha256(path):
+    digest = hashlib.sha256()
+    with Path(path).open("rb") as f:
+        for block in iter(lambda: f.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def execute(args):
+    result = subprocess.run(args, capture_output=True, encoding="utf-8", errors="replace")
+    if result.returncode:
+        raise ValueError(f"{args[0]} 无法读取或解码指定素材，请核对文件、轨道和本机工具")
+    return result
+
+
+def probe(path):
+    path = local_path(path)
+    if not path.is_file():
+        raise ValueError("本机素材不存在或不可读")
+    fields = ("format=format_name,duration,start_time:stream=index,codec_name,codec_type,"
+              "time_base,start_time,duration,width,height,avg_frame_rate,sample_rate,channels:"
+              "stream_disposition=attached_pic:stream_tags=language")
+    return json.loads(execute(["ffprobe", "-v", "error", *LOCAL, "-show_entries", fields,
+                               "-of", "json", path]).stdout)
+
+
+def sample(media, folder, start, end, step, offset):
+    """Keep actual decoded PTS instead of inferring them from nominal frame rate."""
+    choose = f"gte(t,{start})*lt(t,{end})"
+    if step:
+        choose += f"*(isnan(prev_selected_t)+gte(t-prev_selected_t,{step}))"
+    result = execute([
+        "ffmpeg", "-hide_banner", "-nostdin", "-nostats", "-xerror", "-copyts", "-start_at_zero",
+        "-ss", str(start), "-t", str(end - start), *LOCAL, "-i", media["source"],
+        "-map", f"0:{media['video_index']}", "-vf", f"select='{choose}',showinfo",
+        "-fps_mode", "passthrough", "-start_number", str(offset + 1), folder / "f%06d.png"])
+    frames = []
+    timebase = None
+    for line in result.stderr.splitlines():
+        if "Parsed_showinfo" not in line:
+            continue
+        scale = re.search(r"config in time_base: (\d+/\d+)", line)
+        if scale:
+            timebase = Fraction(scale[1])
+        pts = re.search(r"\bn:\s*\d+\s+pts:\s*(-?\d+)", line)
+        if pts and timebase:
+            time = float(int(pts[1]) * timebase)
+            if not start <= time < end:
+                raise ValueError("无法核实原片时间，停止保存")
+            key = f"f{offset + len(frames) + 1:06}"
+            image = folder / f"{key}.png"
+            frames.append({"id": key, "time": time, "path": "frames/" + image.name,
+                           "sha256": sha256(image)})
+    if not frames or len(frames) != len(list(folder.glob("*.png"))):
+        raise ValueError("区间内未取得可对时的画面，无法核实")
+    return frames
