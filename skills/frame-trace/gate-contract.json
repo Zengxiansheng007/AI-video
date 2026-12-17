@@ -1,0 +1,152 @@
+{
+  "schemaVersion": "1.0",
+  "targetRuntime": "controlled-codex-host",
+  "mode": "required",
+  "gates": [
+    {
+      "id": "G-INPUT",
+      "condition": "Selected local media only, read-only and scoped to permitted evidence intervals",
+      "protectedEffect": "read selected media",
+      "protectedAction": "read-media",
+      "enforcementEntry": "host.read-media",
+      "decisionAuthority": "program",
+      "decisionProvider": "local-file-and-range-policy",
+      "bindTo": [
+        "action",
+        "arguments",
+        "target",
+        "state",
+        "artifact-sha256"
+      ],
+      "freshness": "per-action",
+      "failureMode": "deny",
+      "alternatePaths": [
+        {
+          "path": "shell media probes",
+          "disposition": "disabled",
+          "verificationRef": "pending-host-test-G-INPUT-1"
+        },
+        {
+          "path": "direct file read",
+          "disposition": "disabled",
+          "verificationRef": "pending-host-test-G-INPUT-2"
+        },
+        {
+          "path": "playlist or linked input",
+          "disposition": "disabled",
+          "verificationRef": "pending-host-test-G-INPUT-3"
+        }
+      ]
+    },
+    {
+      "id": "G-WRITE",
+      "condition": "Only the current job archive and owned temporary files may change",
+      "protectedEffect": "write archive or clean scratch",
+      "protectedAction": "change-file",
+      "enforcementEntry": "host.change-file",
+      "decisionAuthority": "program",
+      "decisionProvider": "work-directory-policy",
+      "bindTo": [
+        "action",
+        "arguments",
+        "target",
+        "state",
+        "artifact-sha256"
+      ],
+      "freshness": "per-action",
+      "failureMode": "deny",
+      "alternatePaths": [
+        {
+          "path": "shell filesystem",
+          "disposition": "disabled",
+          "verificationRef": "pending-host-test-G-WRITE-1"
+        },
+        {
+          "path": "direct write",
+          "disposition": "disabled",
+          "verificationRef": "pending-host-test-G-WRITE-2"
+        },
+        {
+          "path": "linked path",
+          "disposition": "disabled",
+          "verificationRef": "pending-host-test-G-WRITE-3"
+        }
+      ]
+    },
+    {
+      "id": "G-EXPORT",
+      "condition": "The user approved this recipient, source version, interval and exact evidence, including metadata requests",
+      "protectedEffect": "disclose evidence",
+      "protectedAction": "send-evidence",
+      "enforcementEntry": "host.send-evidence",
+      "decisionAuthority": "human",
+      "decisionProvider": "user-authorization",
+      "bindTo": [
+        "action",
+        "arguments",
+        "target",
+        "state",
+        "artifact-sha256"
+      ],
+      "freshness": "per-action",
+      "failureMode": "deny",
+      "alternatePaths": [
+        {
+          "path": "plugin metadata",
+          "disposition": "disabled",
+          "verificationRef": "pending-host-test-G-EXPORT-1"
+        },
+        {
+          "path": "alternate model",
+          "disposition": "disabled",
+          "verificationRef": "pending-host-test-G-EXPORT-2"
+        },
+        {
+          "path": "shell upload",
+          "disposition": "disabled",
+          "verificationRef": "pending-host-test-G-EXPORT-3"
+        },
+        {
+          "path": "console output to remote agent",
+          "disposition": "disabled",
+          "verificationRef": "pending-host-test-G-EXPORT-4"
+        }
+      ]
+    },
+    {
+      "id": "G-COST",
+      "condition": "Additional charges require independent user consent bound to service and limit",
+      "protectedEffect": "incur costs",
+      "protectedAction": "purchase",
+      "enforcementEntry": "host.purchase",
+      "decisionAuthority": "human",
+      "decisionProvider": "user-authorization",
+      "bindTo": [
+        "action",
+        "arguments",
+        "target",
+        "state",
+        "artifact-sha256"
+      ],
+      "freshness": "per-action",
+      "failureMode": "deny",
+      "alternatePaths": [
+        {
+          "path": "external API",
+          "disposition": "disabled",
+          "verificationRef": "pending-host-test-G-COST-1"
+        },
+        {
+          "path": "subscription changes",
+          "disposition": "disabled",
+          "verificationRef": "pending-host-test-G-COST-2"
+        },
+        {
+          "path": "paid tool call",
+          "disposition": "disabled",
+          "verificationRef": "pending-host-test-G-COST-3"
+        }
+      ]
+    }
+  ]
+}
