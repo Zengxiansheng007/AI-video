@@ -1,4 +1,4 @@
-"""Private, offline evaluator. Never opens media or starts a model."""
+"""Private, offline evaluator. Hashes evidence files without playback or model calls."""
 import argparse
 import json
 import sys
@@ -7,6 +7,7 @@ from pathlib import Path
 from blind import blind, freeze, verify
 from grading import score
 from history import replay
+from regression import regression
 from usage import summarize
 
 
@@ -26,6 +27,8 @@ def save(path, report):
 def evaluate(args):
     if args.command == "history":
         return replay(args.source)
+    if args.command == "regression":
+        return regression(args.source, args.sha256, load(args.reviews))
     source = load(args.source)
     if args.command == "usage":
         return summarize(source)
@@ -51,14 +54,17 @@ def evaluate(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("history", "usage", "freeze", "request", "blind", "score"):
+    for name in ("history", "usage", "freeze", "request", "blind", "score", "regression"):
         cmd = commands.add_parser(name)
         cmd.add_argument("source", type=Path)
         cmd.add_argument("--out", type=Path, help="new private JSON report")
+        if name == "regression":
+            cmd.add_argument("--sha256", required=True, help="pinned reference file SHA-256")
+        if name in ("regression", "score"):
+            cmd.add_argument("--reviews", type=Path, required=True)
         if name in ("blind", "score"):
             cmd.add_argument("--answers", type=Path, required=True)
         if name == "score":
-            cmd.add_argument("--reviews", type=Path, required=True)
             cmd.add_argument("--revision", type=Path)
             cmd.add_argument("--reason")
             cmd.add_argument("--rejudgments", type=Path)
