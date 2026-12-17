@@ -101,6 +101,30 @@ class LocalVideo(unittest.TestCase):
         self.cli("finalize", run, path, ok=False)
         self.assertEqual(Path(result["report"]).read_text(encoding="utf-8"), report)
 
+    def test_reader_can_recover_unmentioned_events_at_original_times(self):
+        run = Path(self.prepare("--last", "2")["run"])
+        a, b = [f["id"] for f in read(run / "coverage.json")["frames"]]
+        answer = {
+            "events": [
+                {"start": 3, "end": 4, "subject": "背景", "change": "切换到蓝色",
+                 "uncertainty": "未显示原因", "evidence": [b]},
+                {"start": 2, "end": 3, "subject": "背景", "change": "红色", "evidence": [a]},
+            ],
+            "claims": [{"answer": "开始为红色", "status": "已确认", "evidence": [a]}],
+            "sent": [a, b], "read": [a, b], "status": "完整通过", "gaps": []
+        }
+        path = run.parent / "answer.json"
+        path.write_text(json.dumps(answer), encoding="utf-8")
+        reported = self.cli("finalize", run, path)
+        report = Path(reported["report"]).read_text(encoding="utf-8")
+        self.assertIn("](timeline.md)", report)
+        self.assertIn("[00:02.000]", report)
+        details = (run / "timeline.md").read_text(encoding="utf-8")
+        self.assertLess(details.index("红色"), details.index("切换到蓝色"))
+        self.assertIn("00:03.000–00:04.000", details)
+        self.assertIn("未显示原因", details)
+        self.assertIn("frames/" + b + ".png", details)
+
     def test_evidence_and_gaps_bound_the_result(self):
         run = Path(self.prepare("--last", "2")["run"])
         a, b = [f["id"] for f in read(run / "coverage.json")["frames"]]
