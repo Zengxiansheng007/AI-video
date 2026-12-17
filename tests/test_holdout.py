@@ -10,7 +10,7 @@ import unittest
 import uuid
 
 ROOT = Path(__file__).resolve().parents[1] / "evaluation"
-REQUEST = "$video-analysis 请分析整片，给出完整时间线、依据、覆盖与缺口。"
+REQUEST = "$frame-trace 请分析整片，给出完整时间线、依据、覆盖与缺口。"
 FOLLOW = "最后选中的比例？"
 SETTINGS = dict(model="demo", reasoning="low", device="local", output="timeline")
 SOURCE = hashlib.sha256(b"synthetic").hexdigest()

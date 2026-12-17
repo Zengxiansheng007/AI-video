@@ -3,8 +3,10 @@ from fractions import Fraction
 import hashlib
 import json
 import math
+import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 
 # Restrict the demuxer as well as the protocol. No playlists or concat manifests.
@@ -37,8 +39,21 @@ def verify_sources(media):
             raise ValueError("原片、音轨或字幕已变更，请重新建档")
 
 
+def media_tool(name):
+    """Find the requested FFmpeg binary without changing the caller's PATH."""
+    executable = shutil.which(name)
+    if executable:
+        return executable
+    if os.name == "nt":
+        fallback = Path.home() / ".codex" / "tools" / "frame-trace" / (name + ".exe")
+        if fallback.is_file():
+            return str(fallback)
+    raise ValueError(f"未找到 {name}，请核对本机工具路径")
+
+
 def execute(args):
-    result = subprocess.run(args, capture_output=True, encoding="utf-8", errors="replace")
+    result = subprocess.run([media_tool(args[0]), *args[1:]], capture_output=True,
+                            encoding="utf-8", errors="replace")
     if result.returncode:
         raise ValueError(f"{args[0]} 无法读取或解码指定素材，请核对文件、轨道和本机工具")
     return result

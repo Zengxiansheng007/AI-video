@@ -8,7 +8,7 @@ import sys
 import tempfile
 
 from evidence import check_range, load, validate
-from media import input_args, local_path, verify_sources
+from media import input_args, local_path, media_tool, verify_sources
 
 
 def change(current, previous, x, y, w, h):
@@ -37,7 +37,7 @@ def decode(run, media, start, end, box):
                f"[a]crop={w}:{h}:{x}:{y},scale=80:48:flags=area,setsar=1[inside];"
                f"[b]drawbox={x}:{y}:{w}:{h}:black:t=fill,scale=80:48:flags=area,setsar=1[outside];"
                "[inside][outside]vstack")
-    cmd = ["ffmpeg", "-hide_banner", "-nostdin", "-nostats", "-xerror", "-copyts", "-start_at_zero",
+    cmd = [media_tool("ffmpeg"), "-hide_banner", "-nostdin", "-nostats", "-xerror", "-copyts", "-start_at_zero",
            "-ss", str(start), "-t", str(end - start), *input_args(media["source"]),
            "-map", f"0:{media['video_index']}", "-vf", filters, "-fps_mode", "passthrough",
            "-pix_fmt", "gray", "-f", "rawvideo", "-"]

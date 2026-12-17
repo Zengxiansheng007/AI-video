@@ -1,6 +1,6 @@
 # 八组同题对照
 
-验收者从同一条自然语言请求开始，用 [片段入口](../skills/video-analysis/references/clip.md) 的 `prepare` 分别建立获准片段与整片档案。没有整片权限时不做配对。只在私有目录保留原题、图包、源文件摘要、试次记录、盲答与评审。以下命令从仓库根目录执行。Python 脚本离线核对材料，没有发起模型、插件或联网请求的能力。严格本地任务停在本机，不向当前会话传入材料，`freeze` 和 `select` 也拒绝此类档案。
+验收者从同一条自然语言请求开始，用 [片段入口](../skills/frame-trace/references/clip.md) 的 `prepare` 分别建立获准片段与整片档案。没有整片权限时不做配对。只在私有目录保留原题、图包、源文件摘要、试次记录、盲答与评审。以下命令从仓库根目录执行。Python 脚本离线核对材料，没有发起模型、插件或联网请求的能力。严格本地任务停在本机，不向当前会话传入材料，`freeze` 和 `select` 也拒绝此类档案。
 
 ## 1. 先冻结，再隔离取证
 
@@ -27,7 +27,7 @@ python $cmp freeze "$clipRun" "$fullRun" "$p/policy.json" --out "$p/frozen.json"
 
 |组|本轮复现步骤与边界|
 |---|---|
-|A|仅在必要且明确允许时经 [review.py](../skills/video-analysis/references/review.md) 提取本地裁片。Video Understanding 的元数据和分析只接收该裁片。记录原片偏移、调用、失败和清理。整片留空。|
+|A|仅在必要且明确允许时经 [review.py](../skills/frame-trace/references/review.md) 提取本地裁片。Video Understanding 的元数据和分析只接收该裁片。记录原片偏移、调用、失败和清理。整片留空。|
 |B|FFmpeg `-vf fps=1 -q:v 2`。用过滤器前后的 `showinfo`、像素校验值和解码时间戳核对来源。|
 |C|video-insight 的 `analyze.py`，balanced，`--no-whisper`，以 watch-result.json 的入选独立图片为准。保留回退和去重。|
 |D|claude-video 的 `watch.py --engine local`，balanced，`--no-whisper`，只取日志列出的图片。按实际选择过滤器重放显示时间戳，避开整秒标签取整误差。|
@@ -41,7 +41,7 @@ python $cmp freeze "$clipRun" "$fullRun" "$p/policy.json" --out "$p/frozen.json"
 ### G、H 重建查验点
 
 ```powershell
-python skills/video-analysis/scripts/timeline.py scan "$run"
+python skills/frame-trace/scripts/timeline.py scan "$run"
 python $cmp select "$run" "$p/signals.json" --out "$p/selection.json"
 ```
 

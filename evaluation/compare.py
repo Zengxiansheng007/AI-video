@@ -10,7 +10,7 @@ from blind import digest, seconds
 from evaluate import load, save
 from usage import normalize
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills/video-analysis/scripts"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills/frame-trace/scripts"))
 from media import local_path, sha256, verify_sources
 
 ROUTES = "ABCDEFGH"

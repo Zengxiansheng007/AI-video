@@ -8,7 +8,7 @@ import tempfile
 import unittest
 import uuid
 
-SCRIPTS = Path(__file__).resolve().parents[1] / "skills/video-analysis/scripts"
+SCRIPTS = Path(__file__).resolve().parents[1] / "skills/frame-trace/scripts"
 BOX = ["--box", "40", "12", "80", "48"]
 
 

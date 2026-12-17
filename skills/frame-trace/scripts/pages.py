@@ -9,7 +9,7 @@ import subprocess
 import sys
 
 from evidence import check_range, load, save, text_ledger
-from media import local_path, sample, sha256, verify_sources
+from media import local_path, media_tool, sample, sha256, verify_sources
 from review import frame_in
 from video import staging
 
@@ -18,7 +18,7 @@ CAPACITY = 15
 
 def draw(run, cells, destination):
     # The PNG pipe keeps arbitrary paths out of filter expressions.
-    command = ["ffmpeg", "-v", "error", "-nostdin", "-n", "-f", "png_pipe", "-i", "pipe:0",
+    command = [media_tool("ffmpeg"), "-v", "error", "-nostdin", "-n", "-f", "png_pipe", "-i", "pipe:0",
                "-vf", "scale=300:320:force_original_aspect_ratio=decrease,"
                "pad=300:320:(ow-iw)/2:(oh-ih)/2,setsar=1,"
                "tile=5x3:padding=3:margin=3:color=gray", "-frames:v", "1", destination]

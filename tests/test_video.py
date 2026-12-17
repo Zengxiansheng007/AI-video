@@ -1,6 +1,7 @@
 """Exercise the public CLI on controlled video. Requires ffmpeg and ffprobe."""
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -9,7 +10,7 @@ import uuid
 import shutil
 import unittest
 
-CLI = Path(__file__).resolve().parents[1] / "skills/video-analysis/scripts/video.py"
+CLI = Path(__file__).resolve().parents[1] / "skills/frame-trace/scripts/video.py"
 
 
 def read(path):
@@ -37,6 +38,20 @@ class LocalVideo(unittest.TestCase):
 
     def prepare(self, *args, **kwargs):
         return self.cli("prepare", self.video, "--archive", self.library, *args, **kwargs)
+
+    @unittest.skipUnless(os.name == "nt", "Windows user installation")
+    def test_user_tools_work_outside_checkout_without_ffmpeg_on_path(self):
+        home = self.library.parent / "test home"
+        tools = home / ".codex" / "tools" / "frame-trace"
+        tools.mkdir(parents=True)
+        for name in ("ffmpeg", "ffprobe"):
+            shutil.copyfile(shutil.which(name), tools / (name + ".exe"))
+        env = dict(os.environ, USERPROFILE=str(home), PATH=os.environ["SystemRoot"] + r"\System32")
+        result = subprocess.run(
+            [sys.executable, CLI, "prepare", self.video, "--last", "2", "--archive", self.library],
+            cwd=home, env=env, capture_output=True, encoding="utf-8")
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        self.assertEqual(json.loads(result.stdout)["frames"], 2)
 
     def test_only_last_pair_of_red_and_blue_frames_is_retained(self):
         result = self.prepare("--last", "2")

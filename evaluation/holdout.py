@@ -12,7 +12,7 @@ from grading import paper, score
 from media import local_path, sha256
 from usage import SIDE_TASKS, complete_sum, summarize
 
-REQUEST = "$video-analysis 请分析整片，给出完整时间线、依据、覆盖与缺口。"
+REQUEST = "$frame-trace 请分析整片，给出完整时间线、依据、覆盖与缺口。"
 CATEGORIES = ("comic", "drama", "tutorial")
 STAGES = ("full", "follow")
 SOUNDS = {"dialogue", "tone", "pause", "effect", "conflict", "subtitle_shift"}

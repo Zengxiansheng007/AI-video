@@ -10,7 +10,7 @@ import unittest
 import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
-VIDEO = ROOT / "skills/video-analysis/scripts/video.py"
+VIDEO = ROOT / "skills/frame-trace/scripts/video.py"
 COMPARE = ROOT / "evaluation/compare.py"
 
 

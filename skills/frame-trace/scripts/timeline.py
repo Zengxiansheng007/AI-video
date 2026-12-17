@@ -10,7 +10,7 @@ import sys
 import tempfile
 
 from evidence import check_range, load, validate
-from media import input_args, local_path, trim_end, verify_sources
+from media import input_args, local_path, media_tool, trim_end, verify_sources
 
 
 def decode(run, media):
@@ -21,7 +21,7 @@ def decode(run, media):
                "tblend=all_mode=difference,format=yuv444p,signalstats,"
                "metadata=mode=print:key=lavfi.signalstats.YMAX,nullsink;[raw]null")
     command = [
-        "ffmpeg", "-hide_banner", "-nostdin", "-nostats", "-xerror", "-copyts", "-start_at_zero",
+        media_tool("ffmpeg"), "-hide_banner", "-nostdin", "-nostats", "-xerror", "-copyts", "-start_at_zero",
         "-ss", str(start), *input_args(media["source"]),
         "-map", f"0:{media['video_index']}", "-vf", filters, "-enc_time_base:v", "filter",
         "-fps_mode", "passthrough", "-f", "framehash", "-hash", "sha256", "-"]

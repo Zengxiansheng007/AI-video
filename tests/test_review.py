@@ -9,7 +9,7 @@ import unittest
 import uuid
 
 
-SCRIPTS = Path(__file__).resolve().parents[1] / "skills/video-analysis/scripts"
+SCRIPTS = Path(__file__).resolve().parents[1] / "skills/frame-trace/scripts"
 
 
 def read(path):

@@ -10,7 +10,7 @@ import sys
 import uuid
 
 from evidence import check_range, load, quoted, save, timestamp
-from media import execute, input_args, local_path, sha256, verify_sources
+from media import execute, input_args, local_path, media_tool, sha256, verify_sources
 
 KINDS = {"对白", "旁白", "歌词", "配乐", "环境音", "提示音", "静音", "未知"}
 
@@ -235,7 +235,7 @@ def transcribe(run, media, key, folder, language):
                                             cpu_threads=4, local_files_only=True)
         import numpy as np
         # Decode the bounded PCM cut locally. PyAV's API varies between Whisper installations.
-        samples = subprocess.check_output(["ffmpeg", "-v", "error", "-nostdin", *input_args(path),
+        samples = subprocess.check_output([media_tool("ffmpeg"), "-v", "error", "-nostdin", *input_args(path),
                                            "-ar", "16000", "-ac", "1", "-f", "f32le", "-"])
         segments, info = model.transcribe(np.frombuffer(samples, dtype="<f4").copy(),
                                            language=language, condition_on_previous_text=False)
