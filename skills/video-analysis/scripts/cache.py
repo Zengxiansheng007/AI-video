@@ -25,7 +25,8 @@ def candidates(args):
     root, archive = local_path(args.root), local_path(args.archive)
     if root.is_relative_to(archive) or archive.is_relative_to(root):
         raise ValueError("档案库须与缓存目录独立")
-    for folder in sorted(root.iterdir()):
+    folders = [root] if (root / "videoInfo.json").is_file() else sorted(root.iterdir())
+    for folder in folders:
         try:
             if folder.is_dir() and (row := metadata(folder)):
                 yield folder, row
@@ -79,6 +80,18 @@ def subtitle(folder):
     return None, "外置字幕无法读取，不可据此核实原文"
 
 
+def check_duration(args, nominal, actual, status):
+    delta = float(nominal or 0) - actual
+    if nominal and abs(delta) <= 1:
+        return delta, False
+    if type(nominal) is int and 1 < delta <= 2 and status == "completed":
+        if args.reviewed_duration and len(args.pick) == 1:
+            return delta, True
+        raise ValueError(f"时长不符（标称 {nominal} 秒，实长 {actual:.3f} 秒），"
+                         "请单独复核该片版本与完整性后再决定是否按实长取证")
+    raise ValueError("画面时长与缓存记录不符，无法确认版本")
+
+
 def inspect_tracks(args, folder, row):
     if metadata(folder) != row:
         raise ValueError("选中条目已更改，请重新核对")
@@ -114,8 +127,7 @@ def inspect_tracks(args, folder, row):
         raise ValueError("缺少音轨，不能确认内容完整或核实声音")
     if info["totalSize"] not in (size, payload):
         raise ValueError("缓存实际大小与下载记录不符，无法核实完整性")
-    if not row["duration"] or abs(duration - float(row["duration"])) > 1:
-        raise ValueError("画面时长与缓存记录不符，无法确认版本")
+    delta, reviewed = check_duration(args, row["duration"], duration, info.get("status"))
     audio, video = streams["audio"], streams["video"]
     offset = float(audio["start_time"]) - float(video["start_time"])
     tail = offset + float(audio["duration"]) - float(video["duration"])
@@ -127,6 +139,7 @@ def inspect_tracks(args, folder, row):
              "-map", "0:a:0", "-f", "null", "-"])
     tracks["subtitle"], sub = subtitle(folder)
     checks = dict(row, complete_bytes=payload, start_delta=offset, end_delta=tail,
+                  duration_delta=delta, duration_reviewed=reviewed,
                   audio_decoded=[start, end], subtitle_status=sub)
     return tracks, checks
 
@@ -142,14 +155,18 @@ def choose(args, catalog, attrs):
     tracks, checks = inspect_tracks(args, folder, row)
     selected = argparse.Namespace(**vars(args), **tracks)
     result = prepare(selected, cache=checks)
+    if checks["duration_reviewed"]:
+        result["duration_delta"] = checks["duration_delta"]
     return dict(result, status="待核验", selected=row, subtitle_status=checks["subtitle_status"])
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--root", required=True)
     parser.add_argument("--archive", required=True)
     parser.add_argument("--pick", nargs="+", action="append", required=True)
+    parser.add_argument("--reviewed-duration", action="store_true",
+                        help="已独立复核该条缓存版本与完整性，允许整数标称时长多出 1 秒以上、至多 2 秒")
     parser.add_argument("--question", default="")
     parser.add_argument("--start", type=float)
     parser.add_argument("--end", type=float)
