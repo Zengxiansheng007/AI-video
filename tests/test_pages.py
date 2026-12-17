@@ -40,6 +40,25 @@ class ComicPages(unittest.TestCase):
         self.cli("scan", run)
         return run
 
+    def test_direct_report_does_not_hide_unread_pages(self):
+        run = self.prepare()
+        self.cli("build", run)
+        frames = load(run / "coverage.json")["frames"]
+        key = frames[0]["id"]
+        answer = self.root / "report-input.json"
+        packet = dict(sent=[key], read=[key], gaps=[], status="完整通过",
+                      claims=[dict(answer="开头黑底", status="已确认", evidence=[key])],
+                      events=[dict(subject="背景", change="黑底", start=0, end=0.5,
+                                   evidence=[key])])
+        answer.write_text(json.dumps(packet), encoding="utf-8")
+        self.cli("finalize", run, answer, ok=False)
+        self.assertFalse((run / "report.md").exists())
+        packet.update(status="部分完成", gaps=["只核对首格，不能确认片尾"])
+        answer.write_text(json.dumps(packet), encoding="utf-8")
+        self.cli("finalize", run, answer)
+        check = load(run / "coverage.json")["pagination"]
+        self.assertEqual(len(check["unread"]), 17)
+
     def test_pages_keep_blank_returns_small_changes_and_one_frame_tail(self):
         run = self.prepare()
         result = self.cli("build", run)

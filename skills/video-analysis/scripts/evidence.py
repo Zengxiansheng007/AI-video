@@ -142,6 +142,9 @@ def record(run, reply):
     if media["local_only"] and (reply["sent"] or reply["read"]):
         raise ValueError("仅本地，禁止提交任何素材")
     transcript, sounds = validate(reply, frames, run, media["range"])
+    if "page_index_sha256" in coverage or (run / "pages.json").exists():
+        from pages import validate_pages
+        validate_pages(run, media, coverage, reply)
     events = sorted(reply["events"], key=lambda event: event["start"])
     supported = set()
     lines = []
@@ -178,6 +181,10 @@ def record(run, reply):
                   "[时间线](timeline.md) · [覆盖记录](coverage.json) · [素材版本](media.json)"])
     lines.extend(sound_summary(transcript))
     from review import supplement
+    if "pagination" in coverage:
+        pagination = coverage["pagination"]
+        lines.append(f"[拼图索引](pages.json)　未读 {len(pagination['unread'])} 格，"
+                     f"缺页 {len(pagination['missing_pages'])} 面。")
     lines.extend(supplement(run, media, reply))
     save(run / "timeline.json", events)
     save(run / "text.json", {"status": "按事件记录" if text else "未提取", "items": text})

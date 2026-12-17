@@ -33,6 +33,8 @@ description: "Use when asked to analyze a local video or Bilibili desktop offlin
 
 - **操作教程**　按[教程核验](references/tutorial.md)检查控件位置、候选值和真实选中态，按步骤分列取消、提交和输出证据。短暂报错或黑屏要对照前后帧。将预览恢复与时间线接回分别标时。
 
+- **漫画与多页原文**　读[分页与核字](references/pages.md)。先扫描再分页，按实际阅读登记面、格和单帧。检查主候选及补查面。逐字问题核对原图，不把简体中文 OCR 用作日语竖排识别。
+
 ## Validation
 
 - 从报告反查关键结论对应的原帧或原声。反转、归属、因果、关键参数和操作结果独立复核，两个同源引擎的相同图片只算一份证据。抽查摘要省略的事件能否回查。
