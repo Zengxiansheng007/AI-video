@@ -18,6 +18,4 @@
 
 Wayfinder 使用 `wayfinder:map` 标记决策地图，子项按类型使用 `wayfinder:research`、`wayfinder:prototype`、`wayfinder:grilling` 或 `wayfinder:task`。按地图顺序选择开放且无阻塞的子项，解决后回写结论链接。
 
-## PRs as a request surface
-
-Off
+**PRs as a request surface: no.**
