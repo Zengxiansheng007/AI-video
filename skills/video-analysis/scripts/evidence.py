@@ -146,6 +146,8 @@ def record(run, reply):
                   "工具　" + quoted("，".join(media["tools"].values())),
                   "本地脚本新增费用 0 元。可见用量　" + quoted(json.dumps(usage, ensure_ascii=False)),
                   "[时间线](timeline.md) · [覆盖记录](coverage.json) · [素材版本](media.json)"])
+    from review import supplement
+    lines.extend(supplement(run, media, reply))
     save(run / "timeline.json", events)
     save(run / "text.json", {"status": "按事件记录" if text else "未提取", "items": text})
     save(run / "transcript.json", transcript)
