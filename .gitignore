@@ -1,0 +1,30 @@
+# Local work and credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+.scratch/
+.venv/
+__pycache__/
+*.py[cod]
+node_modules/
+
+# Source media, models and generated evidence
+/cache/
+/media/
+/models/
+/frames/
+/output/
+/evidence/
+/transcripts/
+*.mp4
+*.m4s
+*.mkv
+*.webm
+*.mov
+*.wav
+*.mp3
+*.m4a
+*.safetensors
+*.onnx
