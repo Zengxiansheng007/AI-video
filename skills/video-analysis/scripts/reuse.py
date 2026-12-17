@@ -191,13 +191,10 @@ def summary(run, media, coverage):
     history = audio["inherited"]
     inherited = history["read"]
     newly_heard = audio["read"]
-    if data["listen"] and not newly_heard and coverage["status"] == "完整通过":
-        raise ValueError("追加原声问题尚未核听，不可沿用旧答案")
     if coverage["status"] == "完整通过":
+        if (data["listen"] or audio["supported"]) and audio["unverified"]:
+            raise ValueError(f"请求范围内原声未听完或听不清 {audio['unverified']}，须补听或保留未知")
         for a, b in data["expansion"]:
-            if (data["listen"] or audio["supported"]) and any(
-                    a < end and start < b for start, end in audio["unverified"]):
-                raise ValueError("新增范围原声未听完或听不清，须补听或保留未知")
             if read and not any(a <= f["time"] < b and f["id"] in read for f in coverage["frames"]):
                 raise ValueError("新增范围没有已读原帧，不可沿用局部结论")
     coverage["reuse"] = dict(session=data["session"], reread=sorted(read & prior),
