@@ -2,6 +2,7 @@
 from fractions import Fraction
 import hashlib
 import json
+import math
 from pathlib import Path
 import re
 import subprocess
@@ -72,11 +73,17 @@ def probe(path):
                                "-of", "json", *input_args(path)]).stdout)
 
 
+def trim_end(media, end):
+    # Input -t can round a fractional seek and duration separately, dropping the last frame.
+    stream = next(s for s in media["streams"] if s["index"] == media["video_index"])
+    return f"trim=end_pts={math.ceil(Fraction(str(end)) / Fraction(stream['time_base']))}"
+
+
 def sample(media, folder, start, end, step, offset):
     """Keep actual decoded PTS instead of inferring them from nominal frame rate."""
     prefix = ""
-    if "cache" in media:
-        run_id = media["cache"]["run_id"]
+    if "cache" in media or "follow_up_id" in media:
+        run_id = media.get("follow_up_id") or media["cache"]["run_id"]
         if not re.fullmatch("[0-9a-f]{16}", run_id):
             raise ValueError("无效的缓存任务编号")
         prefix = run_id + "-"
@@ -85,8 +92,8 @@ def sample(media, folder, start, end, step, offset):
         choose += f"*(isnan(prev_selected_t)+gte(t-prev_selected_t,{step}))"
     result = execute([
         "ffmpeg", "-hide_banner", "-nostdin", "-nostats", "-xerror", "-copyts", "-start_at_zero",
-        "-ss", str(start), "-t", str(end - start), *input_args(media["source"]),
-        "-map", f"0:{media['video_index']}", "-vf", f"select='{choose}',showinfo",
+        "-ss", str(start), *input_args(media["source"]),
+        "-map", f"0:{media['video_index']}", "-vf", f"{trim_end(media, end)},select='{choose}',showinfo",
         "-fps_mode", "passthrough", "-start_number", str(offset + 1), folder / (prefix + "f%06d.png")])
     frames = []
     timebase = None

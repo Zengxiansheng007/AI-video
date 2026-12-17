@@ -10,19 +10,19 @@ import sys
 import tempfile
 
 from evidence import check_range, load, validate
-from media import input_args, local_path, verify_sources
+from media import input_args, local_path, trim_end, verify_sources
 
 
 def decode(run, media):
     """One decode. Compare local RGB differences, hash original pixels for exact repeats."""
     start, end = media["range"]
-    filters = (f"select='gte(t,{start})*lt(t,{end})',split[raw][preview];"
+    filters = (f"{trim_end(media, end)},select='gte(t,{start})*lt(t,{end})',split[raw][preview];"
                "[preview]scale='min(384,iw)':-2:flags=area,format=gbrp,"
                "tblend=all_mode=difference,format=yuv444p,signalstats,"
                "metadata=mode=print:key=lavfi.signalstats.YMAX,nullsink;[raw]null")
     command = [
         "ffmpeg", "-hide_banner", "-nostdin", "-nostats", "-xerror", "-copyts", "-start_at_zero",
-        "-ss", str(start), "-t", str(end - start), *input_args(media["source"]),
+        "-ss", str(start), *input_args(media["source"]),
         "-map", f"0:{media['video_index']}", "-vf", filters, "-enc_time_base:v", "filter",
         "-fps_mode", "passthrough", "-f", "framehash", "-hash", "sha256", "-"]
     pts, intervals, scores = [], [], [0]

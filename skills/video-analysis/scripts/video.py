@@ -30,7 +30,7 @@ def requested_range(args, duration):
     return check_range(start, duration if args.end is None else args.end, [0, duration])
 
 
-def prepare(args, *, cache=None):
+def prepare(args, *, cache=None, collect=None):
     path, archive = local_path(args.video), local_path(args.archive)
     audio = local_path(args.audio) if args.audio else None
     subtitle = local_path(args.subtitle) if args.subtitle else None
@@ -70,11 +70,16 @@ def prepare(args, *, cache=None):
         media["cache"] = dict(cache, run_id=run.name)
     with staging(parent) as work:
         (work / "frames").mkdir()
-        frames = sample(media, work / "frames", *allowed, args.step, 0)
+        if collect:
+            media["follow_up_id"] = run.name
+            frames, samples = collect(work, media)
+        else:
+            frames = sample(media, work / "frames", *allowed, args.step, 0)
+            samples = [{"range": allowed, "step": args.step}]
         verify_sources(media)
         save(work / "media.json", media)
         save(work / "coverage.json", {"frames": frames, "sent": [], "read": [], "supported": [],
-                                      "samples": [{"range": allowed, "step": args.step}]})
+                                      "samples": samples})
         if args.local_only:
             reason = "仅本地，素材及衍生内容未提交会话，无法进行模型判读"
             record(work, {"sent": [], "read": [], "events": [], "status": "分析受阻",

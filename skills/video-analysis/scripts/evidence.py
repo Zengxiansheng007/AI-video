@@ -168,6 +168,12 @@ def finalize(args):
     return record(local_path(args.run), load(local_path(args.answer)))
 
 
+def fingerprint(run):
+    """Detect changed archive records before using them for another request."""
+    names = ("media", "index", "coverage", "timeline", "transcript")
+    return {name: sha256(path) for name in names if (path := run / (name + ".json")).is_file()}
+
+
 def record(run, reply):
     if (run / "report.md").exists():
         raise ValueError("已归档，不覆盖此前答复")
@@ -214,7 +220,7 @@ def record(run, reply):
                   f"原片范围　[{start}, {end}) 秒。只核验已读证据，采样之间可能有遗漏。",
                   f"声音　[核听记录](transcript.json)　{transcript['status']}，未听区间 {coverage['audio']['unheard']}",
                   "缺口与影响　" + quoted("、".join(reply["gaps"]) or "无已知关键缺口"),
-                  f"本地提取 {len(frames)} 帧，提交 {len(reply['sent'])} 帧，确认读取 {len(reply['read'])} 帧。",
+                  f"本地存档 {len(frames)} 帧，提交 {len(reply['sent'])} 帧，确认读取 {len(reply['read'])} 帧。",
                   "工具　" + quoted("，".join(media["tools"].values())),
                   "本地脚本新增费用 0 元。可见用量　" + quoted(json.dumps(usage, ensure_ascii=False)),
                   "[时间线](timeline.md) · [覆盖记录](coverage.json) · [素材版本](media.json)"])
@@ -224,6 +230,9 @@ def record(run, reply):
                      f"提交 {len(ocr['sent'])} 帧，已读 {len(ocr['read'])} 帧，读取未知 {len(ocr['read_unknown'])} 帧。"
                      "候选仅供检索，原文须回查原帧。")
     lines.extend(sound_summary(transcript))
+    if "follow_up_id" in media:
+        from reuse import summary
+        lines.extend(summary(run, media, coverage))
     from review import supplement
     if "pagination" in coverage:
         pagination = coverage["pagination"]
@@ -234,6 +243,7 @@ def record(run, reply):
     save(run / "text.json", words)
     save(run / "transcript.json", transcript)
     save(run / "coverage.json", coverage)
+    save(run / "fingerprint.json", fingerprint(run))
     (run / "timeline.md").write_text(chronology(events, frames, media["range"], sounds), encoding="utf-8")
     path = run / "report.md"
     path.write_text("\n\n".join(lines) + "\n", encoding="utf-8")
