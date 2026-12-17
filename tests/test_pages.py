@@ -149,6 +149,37 @@ class ComicPages(unittest.TestCase):
         self.video.write_bytes(b"other")
         self.cli("build", run, ok=False)
 
+    def test_unquoted_ocr_is_preserved_separately_from_reading_and_confirming_text(self):
+        run = self.prepare("--last", "4")
+        first, second, third, fourth = [f["id"] for f in load(run / "coverage.json")["frames"]]
+        results = [self.cli("ocr", run, "--frame", key) for key in (first, second, third)]
+        self.assertEqual(load(run / "text.json")["ocr"], results)
+        extracted = [r["id"] for r in results if r["status"] == "识别候选"]
+        answer = self.root / "reply.json"
+        packet = dict(sent=[fourth], read=[fourth], status="部分完成", gaps=["漏字未查明"],
+                      events=[dict(subject="标记", change="字形变化", start=7.75, end=8.75,
+                                   position="左上", text="甲", evidence=[fourth])],
+                      claims=[dict(answer="甲", status="已确认", evidence=[fourth])],
+                      ocr_sent=extracted[:2], ocr_read=[fourth])
+        answer.write_text(json.dumps(packet), encoding="utf-8")
+        self.cli("finalize", run, answer, ok=False)
+        packet["ocr_read"] = extracted[:1]
+        answer.write_text(json.dumps(packet), encoding="utf-8")
+        self.cli("finalize", run, answer)
+        archive = load(run / "text.json")
+        self.assertEqual(archive["ocr"], results)
+        self.assertEqual([item["text"] for item in archive["items"]], ["甲"])
+        text = load(run / "coverage.json")["text"]
+        self.assertEqual(text["ocr"]["extracted"], extracted)
+        self.assertEqual(text["ocr"]["sent"], extracted[:2])
+        self.assertEqual(text["ocr"]["read"], extracted[:1])
+        self.assertEqual(text["ocr"]["read_unknown"], extracted[1:2])
+        self.assertEqual(text["ocr"]["unsent"], extracted[2:])
+        self.assertEqual(text["ocr"]["failed"], [r["id"] for r in results if r["id"] not in extracted])
+        self.assertEqual(text["confirmed"], [fourth])
+        self.assertEqual(text["supported"], [fourth])
+        self.cli("ocr", run, "--frame", fourth, ok=False)
+
     def test_truncating_the_submitted_sheet_to_15_does_not_mark_original_text_as_read(self):
         run = self.prepare()
         self.cli("build", run)

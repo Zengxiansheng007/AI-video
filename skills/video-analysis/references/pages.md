@@ -14,6 +14,10 @@ $book.pages[0].cells | Select-Object slot, index, frame_index, time, id, path
 - 逐个气泡或文字框打开原图，在答卷 events 中按顺序各记一项。用 text 保留原文字形、符号和数字，position 写第几幅和图内位置，subject 区分人物或归属未明，change 写变化，basis 记气泡尾向或上下文依据。竖排原文、画面翻译、旁白、拟声分别记录。黑屏残句与下一幅发言分开。前提错误时指出冲突，不替未知人物补话。语气、手机小字等不可辨处说明原因。
 - 看不清先用 crop 放大。若需识字，按补看指南登记 ocr，再用 `python scripts/pages.py ocr "$run" --frame f000001`，替换为实际原帧号。仅调用本机 Windows PowerShell 和已装简体中文 OCR。识别结果只供检索。核查漏字、竖排、非规范字形时重读原图，保留冲突和修正依据。
 
+每次识字立即在 `text.json` 的 `ocr` 中保留帧号、时间、工具、候选行或失败状态。未引用的候选同样保留。空行列表表示未识别出文字，不能推断原图无字。答卷另列 `ocr_sent` 和 `ocr_read` 两个帧号数组，分别填写实际交给当前模型和可确认读到的候选。只在本机生成时均留空。仅看到候选不等于读过原图。
+
+归档后查看 `coverage.json` 的 `text.ocr`。按帧分别列出成功提取、失败、已送、已读、送达但读取未知和未送。回看原图后写入事件的文字在 `text.json` 的 `items` 中，`text.read` 为这些原帧，`text.supported` 列出还用于支持结论的原帧，`text.confirmed` 限已确认结论引用的原帧。它们不表示 OCR 候选逐字正确。
+
 ## 归档前核对
 
 答卷另列 sheet_sent、sheet_read 两个原帧编号数组，分别填实际送出的拼图格和确实看到的格。整面送读按该面全部有效格登记。sent、read 仅列实际提交与读到的单张原图，逐字项引已读原图。运行 `python scripts/pages.py check "$run" "$answer"` 核对。

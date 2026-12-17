@@ -117,8 +117,9 @@ def check_steps(reply, frames):
                 isinstance(event.get("text"), str) and event["text"].strip()):
             raise ValueError("输入、选中和报错须保留逐字原文")
         visual = [frames[i] for i in event["evidence"] if i in frames]
-        if not visual and kind not in ("目标", "提示音"):
-            raise ValueError("操作和结果须有直接原帧")
+        # validate() has already checked the original image or audio for 输出.
+        if not visual and kind not in ("目标", "提示音", "输出"):
+            raise ValueError("界面操作须有直接原帧")
         if kind == "点击" and (len({f["sha256"] for f in visual}) < 2 or
                              any(a["time"] >= b["time"] for a, b in zip(visual, visual[1:]))):
             raise ValueError("点击须按时间引用实际按下前后不同的原帧")
@@ -152,8 +153,7 @@ def steps(run, media, args):
     """Separate what was seen at each control. An empty list means unknown."""
     reply = load(local_path(args.answer))
     frames = {f["id"]: f for f in load(run / "coverage.json")["frames"]}
-    validate(reply, frames, run, media["range"])
-    result = check_steps(reply, frames)
+    _, _, result = validate(reply, frames, run, media["range"])
     if not result:
         raise ValueError("尚未标注教程步骤")
     return {"steps": result}

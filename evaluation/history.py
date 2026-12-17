@@ -4,7 +4,7 @@ import hashlib
 import json
 from collections import Counter, defaultdict
 
-from usage import summarize
+from usage import FIELDS, summarize
 
 
 def load(path):
@@ -71,7 +71,7 @@ def replay(root):
                        retry_events=raw["network_retries"], **decisions)
             records.append(row)
             checks.append(dict(row, blind_id=uid, images=len(raw["images"]),
-                               candidate_frames=raw["cells"], **row["usage"],
+                               candidate_frames=raw["cells"],
                                record=path.relative_to(root).as_posix().replace("/", "\\")))
         if answers or auto:
             raise ValueError(f"{suite}: unmatched anonymous entries")
@@ -79,10 +79,11 @@ def replay(root):
         raise ValueError("unmatched corrections")
     report = summarize(records)
     by_id = {r["id"]: r for r in checks}
-    for row in records:
+    for row in report["attempts"]:
         cached = row["usage"].get("cached_input_tokens")
         net = None if cached is None or row["total"] is None else row["total"] - cached
-        by_id[row["id"]].update(total=row["total"], uncached_plus_output=net)
+        metrics = {name: row["usage"].get(name) for name in FIELDS}
+        by_id[row["id"]].update(metrics, total=row["total"], uncached_plus_output=net)
     for cycle in report["cycles"]:
         a, b = (by_id[cycle[k]] for k in ("first_id", "follow_id"))
         score = a["correct"] + b["correct"]

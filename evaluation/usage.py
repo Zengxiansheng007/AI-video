@@ -20,15 +20,13 @@ def aggregate(rows):
                 known_total=sum(known) if known else None)
 
 
-def check(row):
+def normalize(row):
     uid = row["id"]
     if not all(isinstance(row[k], str) and row[k].strip() for k in ("id", "case", "route", "stage")):
         raise ValueError(f"{uid}: empty identifier")
     if type(row["trial"]) is not int or row["trial"] < 1 or row["status"] not in {"ok", "failed"}:
         raise ValueError(f"{uid}: invalid trial/status")
-    if row.get("usage") is None:
-        row["usage"] = {}
-    u = row["usage"]
+    u = {} if row.get("usage") is None else row["usage"]
     for field in FIELDS:
         n = u.get(field)
         if n is not None and (type(n) is not int or n < 0):
@@ -37,7 +35,8 @@ def check(row):
                         ("reasoning_output_tokens", "output_tokens")):
         if u.get(part) is not None and u.get(whole) is not None and u[part] > u[whole]:
             raise ValueError(f"{uid}: invalid {part}")
-    row["total"] = complete_sum([u.get("input_tokens"), u.get("output_tokens")])
+    total = complete_sum([u.get("input_tokens"), u.get("output_tokens")])
+    return dict(row, usage=dict(u), total=total)
 
 
 def cycle_key(row):
@@ -54,9 +53,9 @@ def linked(row, field, by_id):
 def summarize(rows):
     if not rows:
         raise ValueError("missing attempts")
+    rows = [normalize(row) for row in rows]
     by_id = {}
     for row in rows:
-        check(row)
         if row["id"] in by_id:
             raise ValueError(f"duplicate attempt {row['id']}")
         by_id[row["id"]] = row

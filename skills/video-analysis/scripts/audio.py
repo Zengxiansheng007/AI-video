@@ -111,15 +111,31 @@ def check_note(item, clip, allowed):
             raise ValueError("请分别记录字幕来源、时间与原文")
 
 
+def check_output(item, sounds, frames):
+    """A result needs the actual image or a directly heard output, never a cue alone."""
+    if item.get("kind") == "操作结果":
+        item["kind"] = "输出"  # Accept the original audio guide's spelling.
+    if item.get("kind") != "输出":
+        return
+    ids = set(item.get("evidence", []))
+    if ids & frames:
+        return
+    heard = (sounds[key] for key in ids & sounds.keys())
+    if not any(note["kind"] in {"配乐", "环境音", "歌词", "静音"}
+               and note["status"] != "听不清" and isinstance(note.get("output_basis"), str)
+               and note["output_basis"].strip()
+               for note in heard):
+        raise ValueError("输出须引用实际画面或有输出依据的清晰原声，口播或提示音不足")
+
+
 def check_claim(claim, sounds, frames):
     if claim["status"] == "无法确认":
         return
+    check_output(claim, sounds, frames)
     ids, kind = set(claim.get("evidence", [])), claim.get("kind")
     heard = [sounds[key] for key in ids & sounds.keys()]
     if heard and not kind and not ids & frames:
         kind = "声音"
-    if kind == "操作结果" and not ids & frames:
-        raise ValueError("操作结果需引用画面核实，提示音不能单独证明成功")
     if kind in KINDS | {"声音", "发声者"}:
         clear = [item for item in heard if item["status"] != "听不清"]
         if kind == "发声者":
@@ -140,7 +156,7 @@ def summary(data):
         parts = [f"核听 {timestamp(item['start'])}–{timestamp(item['end'])}",
                  item["status"], item["kind"], quoted(item["heard"])]
         for key, name in (("speaker", "发声者"), ("picture", "画面"), ("relation", "音画"),
-                          ("basis", "依据"), ("reason", "未知原因")):
+                          ("basis", "依据"), ("output_basis", "输出依据"), ("reason", "未知原因")):
             if item.get(key):
                 parts.append(name + " " + quoted(item[key]))
         if "subtitle" in item:

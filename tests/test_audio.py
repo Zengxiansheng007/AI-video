@@ -111,6 +111,32 @@ class Sound(unittest.TestCase):
             self.assertIn("transcript.json", body)
 
 
+    def test_tutorial_output_may_be_heard_directly_but_not_inferred_from_a_beep(self):
+        self.tone("sine=f=440:d=4:r=16000,afade=t=out:st=1.25:d=1.25")
+        self.prepare()
+        clip = self.extract()
+        note = dict(start=1.25, end=2.5, status="核实无语音", kind="配乐", heard="持续音逐渐消失")
+        direct = note | {"output_basis": "从播放的持续音实听到尾部淡出"}
+        beep, unclear, incidental, music = self.note(
+            clip, direct | {"kind": "提示音"}, direct | {"status": "听不清", "reason": "被遮盖"},
+            note, direct)["items"]
+        doc = self.root / "answer.json"
+        event = dict(start=1.25, end=2.5, step="淡出", subject="音轨", position="试听段",
+                     kind="输出", basis="回听到音量渐弱至无声", change="声音淡出")
+        claim = dict(step="淡出", answer="声音淡出", kind="操作结果", status="已确认")
+        for item in (beep, unclear, incidental, music):
+            ids = [item["id"]]
+            reply = dict(sent=[], read=[], status="完整通过", gaps=[],
+                         events=[event | {"evidence": ids}], claims=[claim | {"evidence": ids}])
+            doc.write_text(json.dumps(reply), encoding="utf-8")
+            ok = item == music
+            result = self.cli("tutorial", "steps", self.run_dir, doc, ok=ok)
+            self.cli("video", "finalize", self.run_dir, doc, ok=ok)
+        self.assertEqual(result["steps"][0]["output"], ["声音淡出"])
+        saved = read(self.run_dir / "coverage.json")
+        self.assertEqual(saved["claims"][0]["kind"], "输出")
+        self.assertEqual(saved["audio"]["supported"], [music["id"]])
+
     def test_changed_soundtrack_and_song_never_prove_dialogue(self):
         self.prepare()
         clip = self.extract()

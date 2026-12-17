@@ -76,7 +76,7 @@ def validate(reply, frames, run, allowed):
                 and frame["path"] == f"frames/{key}.png"
                 and sha256(run / frame["path"]) == frame["sha256"]):
             raise ValueError("原帧已更改或不在允许范围内")
-    from audio import check_claim, check_note, ledger
+    from audio import check_claim, check_note, check_output, ledger
     data = ledger(run, load(run / "media.json"))
     if any(c["pending"] for c in data["clips"].values()) or next(run.glob("a*.wav"), None):
         raise ValueError("请完成回听或清理临时原声")
@@ -103,6 +103,7 @@ def validate(reply, frames, run, allowed):
             event["audio"] = heard
         elif event.get("audio"):
             raise ValueError("事件原声需引用核听编号")
+        check_output(event, sounds, read)
         cited.update(ids)
     if not reply["claims"] or reply["status"] not in ("完整通过", "部分完成", "分析受阻"):
         raise ValueError("缺少回答或任务状态")
@@ -124,8 +125,43 @@ def validate(reply, frames, run, allowed):
     elif reply["status"] == "部分完成" and not cited:
         raise ValueError("缺少支持证据，应报分析受阻")
     from tutorial import check_steps
-    check_steps(reply, frames)
-    return data, sounds
+    return data, sounds, check_steps(reply, frames)
+
+
+def text_ledger(run, media):
+    path = run / "text.json"
+    if not path.exists():
+        return {"version": media["version"], "ocr": [], "items": []}
+    data = load(path)
+    if data["version"] != media["version"] or (media["local_only"] and data["ocr"]):
+        raise ValueError("识字记录与本次素材或权限不符")
+    return data
+
+
+def text_coverage(data, frames, run, allowed, reply, supported):
+    extracted, failed = set(), set()
+    for result in data["ocr"]:
+        key = result["id"]
+        frame = frames[key]
+        if (not allowed[0] <= result["time"] < allowed[1] or result["time"] != frame["time"]
+                or result["sha256"] != frame["sha256"] or frame["path"] != f"frames/{key}.png"
+                or sha256(run / frame["path"]) != result["sha256"]):
+            raise ValueError("识字原帧或范围已变更")
+        if result["status"] == "识别候选":
+            extracted.add(key)
+        else:
+            failed.add(key)
+    sent, read = (set(reply.get(k, [])) for k in ("ocr_sent", "ocr_read"))
+    if not read <= sent <= extracted:
+        raise ValueError("已读候选须对应已提取且已提交的 OCR 结果")
+    ocr = dict(extracted=sorted(extracted), failed=sorted(failed), sent=sorted(sent),
+               read=sorted(read), read_unknown=sorted(sent - read), unsent=sorted(extracted - sent))
+
+    # Seeing OCR output never certifies any glyph in the original frame.
+    originals = {key for item in data["items"] for key in item["evidence"]}
+    confirmed = {key for c in reply["claims"] if c["status"] == "已确认" for key in c["evidence"]}
+    return dict(status=data["status"], source="原帧", ocr=ocr, read=sorted(originals),
+                confirmed=sorted(originals & confirmed), supported=sorted(originals & supported))
 
 
 def finalize(args):
@@ -141,7 +177,7 @@ def record(run, reply):
     frames = {frame["id"]: frame for frame in coverage["frames"]}
     if media["local_only"] and (reply["sent"] or reply["read"]):
         raise ValueError("仅本地，禁止提交任何素材")
-    transcript, sounds = validate(reply, frames, run, media["range"])
+    transcript, sounds, _ = validate(reply, frames, run, media["range"])
     if "page_index_sha256" in coverage or (run / "pages.json").exists():
         from pages import validate_pages
         validate_pages(run, media, coverage, reply)
@@ -162,9 +198,12 @@ def record(run, reply):
             for e in events if e.get("text")]
     from audio import coverage as sound_coverage, summary as sound_summary
     usage = {"tokens": "未知", **reply.get("usage", {})}
-    text_ids = sorted({key for item in text for key in item["evidence"]})
-    coverage["text"] = {"status": "从画面读取" if text else "未提取", "read": text_ids,
-                        "source": "原帧", "supported": sorted(supported.intersection(text_ids))}
+    words = text_ledger(run, media)
+    words.update(items=text, status="按事件记录" if text else "未提取")
+    if words["ocr"] and not text:
+        words["status"] = ("识别候选" if any(r["status"] == "识别候选" for r in words["ocr"])
+                           else "本机 OCR 不可用")
+    coverage["text"] = text_coverage(words, frames, run, media["range"], reply, supported)
     coverage["audio"] = sound_coverage(transcript, media["range"], supported)
     coverage["read_unknown"] = sorted(set(reply["sent"]) - set(reply["read"]))
     coverage.update(extra_cost_cny=0, sent=reply["sent"], read=reply["read"],
@@ -179,6 +218,11 @@ def record(run, reply):
                   "工具　" + quoted("，".join(media["tools"].values())),
                   "本地脚本新增费用 0 元。可见用量　" + quoted(json.dumps(usage, ensure_ascii=False)),
                   "[时间线](timeline.md) · [覆盖记录](coverage.json) · [素材版本](media.json)"])
+    if words["ocr"]:
+        ocr = coverage["text"]["ocr"]
+        lines.append(f"[识字记录](text.json)　提取 {len(ocr['extracted'])} 帧，失败 {len(ocr['failed'])} 帧，"
+                     f"提交 {len(ocr['sent'])} 帧，已读 {len(ocr['read'])} 帧，读取未知 {len(ocr['read_unknown'])} 帧。"
+                     "候选仅供检索，原文须回查原帧。")
     lines.extend(sound_summary(transcript))
     from review import supplement
     if "pagination" in coverage:
@@ -187,7 +231,7 @@ def record(run, reply):
                      f"缺页 {len(pagination['missing_pages'])} 面。")
     lines.extend(supplement(run, media, reply))
     save(run / "timeline.json", events)
-    save(run / "text.json", {"status": "按事件记录" if text else "未提取", "items": text})
+    save(run / "text.json", words)
     save(run / "transcript.json", transcript)
     save(run / "coverage.json", coverage)
     (run / "timeline.md").write_text(chronology(events, frames, media["range"], sounds), encoding="utf-8")

@@ -6,7 +6,7 @@ import os
 import subprocess
 import sys
 
-from evidence import check_range, load, save
+from evidence import check_range, load, save, text_ledger
 from media import local_path, sample, sha256, verify_sources
 from review import frame_in
 from video import staging
@@ -159,16 +159,26 @@ $stream.Dispose()
 
 
 def ocr(run, media, args):
+    if (run / "report.md").exists():
+        raise ValueError("已归档，无法追加识字记录")
     frame, path = frame_in(run, args.frame, media["range"])
-    data = {"id": args.frame, "time": frame["time"], "tool": "Windows.Media.Ocr zh-Hans-CN"}
+    ledger = text_ledger(run, media)
+    data = {"id": args.frame, "time": frame["time"], "sha256": frame["sha256"],
+            "tool": "Windows.Media.Ocr zh-Hans-CN"}
     try:
         process = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", WIN_OCR],
                                  env={**os.environ, "FRAME_PNG": str(path)}, check=True,
                                  timeout=30, encoding="utf-8", capture_output=True)
         lines = json.loads(process.stdout)["lines"]
     except (OSError, subprocess.SubprocessError, ValueError, KeyError):
-        return data | {"status": "本机 OCR 不可用"}
-    return data | {"status": "识别候选", "lines": lines}
+        data.update(status="本机 OCR 不可用")
+    else:
+        data.update(status="识别候选", lines=lines)
+    verify_sources(media)
+    frame_in(run, args.frame, media["range"])
+    ledger["ocr"].append(data)
+    save(run / "text.json", ledger)
+    return data
 
 
 def main():
