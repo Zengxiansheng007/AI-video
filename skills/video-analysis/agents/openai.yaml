@@ -1,0 +1,4 @@
+interface:
+  display_name: "视频分析"
+  short_description: "核对 B 站离线缓存与本地视频，按原片时间回查文字、动作、原声和操作结果"
+  default_prompt: "用 $video-analysis 分析我指定的视频，先给简短回答和原片时间，保留可追问的时间线，并指出还不能确认的部分。"
