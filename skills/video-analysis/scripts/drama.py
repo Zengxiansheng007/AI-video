@@ -13,19 +13,27 @@ def written(record, key):
 
 def check_claims(claims, scenes):
     marked = {key for scene in scenes for key in scene["evidence"]}
-    speakers = {note["id"]: note["speaker"] for scene in scenes for note in scene.get("audio", [])
-                if note["kind"] in ("对白", "旁白") and note["status"] == "已核听"
-                and note["speaker"] != "未知"}
     for claim in claims:
         cited = marked.intersection(claim.get("evidence", []))
         if not cited or claim["status"] == "无法确认":
             continue
-        if claim.get("kind") == "发声者" and not any(
-                speakers[k] == claim.get("speaker") for k in cited & speakers.keys()):
-            raise ValueError("发声者须与该条原声的核听归属一致")
         if (claim.get("kind") in ("心理", "因果") and claim["status"] == "已确认"
                 and not written(claim, "basis")):
             raise ValueError("心理或因果需有独立直接依据，否则只列推断或无法确认")
+
+
+def motion_sources(run, frames):
+    dense = [s["range"] for s in load(run / "coverage.json")["samples"] if s["step"] == 0]
+    inherited = set()
+    if (run / "reuse.json").exists():
+        media, reuse, index = (load(run / (key + ".json")) for key in ("media", "reuse", "index"))
+        if any(doc[k] != media[k] for doc in (reuse, index) for k in ("version", "range")):
+            raise ValueError("连续帧索引与追问版本或范围不符")
+        inherited = set(reuse["frames"].values())
+        pts = index["pts"]
+    else:
+        pts = sorted({f["time"] for f in frames.values()})
+    return dense, inherited, {t: i for i, t in enumerate(pts)}
 
 
 def check_drama(reply, frames, run):
@@ -52,9 +60,10 @@ def check_drama(reply, frames, run):
             raise ValueError("画中人物和动作须引用已读原帧")
         if event.get("kind") in ("动作", "持续"):
             if dense is None:
-                dense = [s["range"] for s in load(run / "coverage.json")["samples"] if s["step"] == 0]
-                order = {t: i for i, t in enumerate(sorted({f["time"] for f in frames.values()}))}
-            if (len(times) < 2 or not any(a <= times[0] <= times[-1] < b for a, b in dense)
+                dense, inherited, order = motion_sources(run, frames)
+            from_prior = bool(inherited.intersection(event["evidence"]))
+            full_rate = any(a <= times[0] <= times[-1] < b for a, b in dense)
+            if (len(times) < 2 or not (from_prior or full_rate) or any(t not in order for t in times)
                     or any(order[y] != order[x] + 1 for x, y in zip(times, times[1:]))):
                 raise ValueError("动作和持续须按时间引用逐帧区间内连续的已读原图")
         if event.get("kind") == "持续":

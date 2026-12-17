@@ -168,6 +168,22 @@ class RegressionTest(unittest.TestCase):
         self.assertIn("unknown", rows["WR0.2"]["errors"])
         self.assertIn("audio", rows["WT0.1"]["errors"])
 
+    def test_numeric_literals_keep_sign_decimal_and_unit_boundaries_in_chinese_text(self):
+        examples = [("0.5秒", "停留10.5秒后恢复", False),
+                    ("0.5秒", "停留0.5秒后恢复", True),
+                    ("0.5", "参数为-0.5", False),
+                    ("5", "参数为5.1", False),
+                    ("5m", "长度为5mm", False),
+                    ("未提交", "显示未提交的原文", True)]
+        for rule, answer, (literal, text, _) in zip(
+                self.tasks["PT"]["rules"], self.answers["PT1"]["answers"], examples):
+            rule["literals"] = [literal]
+            answer["a"] = text
+        rows = self.run_report()["rows"]
+        for i, (literal, text, correct) in enumerate(examples, 1):
+            with self.subTest(literal=literal, answer=text):
+                self.assertEqual(rows[f"PT1.{i}"]["errors"], [] if correct else ["literal"])
+
     def test_replays_pinned_criteria_and_preserves_unreviewed_answers(self):
         self.run_report(pin="0" * 64, fails="SHA-256")
         self.tasks["XR"]["rules"][0]["windows"] = [[4.99, 5]]

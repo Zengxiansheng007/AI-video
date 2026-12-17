@@ -79,7 +79,8 @@ def listening(work, media, previous):
                 continue
             check_note(item, clip, media["range"])
             data["items"].append(item)
-            data["clips"][item["clip"]] = {k: v for k, v in clip.items() if k != "asr"}
+            saved = data["clips"][item["clip"]] = {k: v for k, v in clip.items() if k != "asr"}
+            saved["inherited"] = True
     if data["items"]:
         data["status"] = "、".join(sorted({item["status"] for item in data["items"]}))
         save(work / "transcript.json", data)
@@ -186,13 +187,18 @@ def summary(run, media, coverage):
         raise ValueError("追问范围或版本已变更")
     prior = set(data["frames"].values())
     read = set(coverage["read"])
-    inherited = {item["id"] for item in data["audio"]}
-    newly_heard = set(coverage["audio"]["read"]) - inherited
+    audio = coverage["audio"]
+    history = audio["inherited"]
+    inherited = history["read"]
+    newly_heard = audio["read"]
     if data["listen"] and not newly_heard and coverage["status"] == "完整通过":
         raise ValueError("追加原声问题尚未核听，不可沿用旧答案")
-    if coverage["status"] == "完整通过" and read:
+    if coverage["status"] == "完整通过":
         for a, b in data["expansion"]:
-            if not any(a <= f["time"] < b and f["id"] in read for f in coverage["frames"]):
+            if (data["listen"] or audio["supported"]) and any(
+                    a < end and start < b for start, end in audio["unverified"]):
+                raise ValueError("新增范围原声未听完或听不清，须补听或保留未知")
+            if read and not any(a <= f["time"] < b and f["id"] in read for f in coverage["frames"]):
                 raise ValueError("新增范围没有已读原帧，不可沿用局部结论")
     coverage["reuse"] = dict(session=data["session"], reread=sorted(read & prior),
                              prior_audio=sorted(inherited), newly_heard=sorted(newly_heard),
@@ -200,7 +206,10 @@ def summary(run, media, coverage):
     label = "连续追问" if data["session"] == "continued" else "新会话"
     return [f"[{label}](reuse.json)　复用已读原帧 {len(prior)} 张，本次重读 {len(prior & read)} 张。"
             f"新提取 {len(coverage['frames']) - len(prior)} 张，新读 {len(read - prior)} 张。"
-            f"新增范围 {data['expansion']}。沿用核听 {len(inherited)} 条，新核听 {len(newly_heard)} 条。"
+            f"新增范围 {data['expansion']}。历史原声提取 {len(history['extracted'])} 段，"
+            f"提交 {len(history['sent'])} 段，沿用核听 {len(inherited)} 条。"
+            f"本次原声提取 {len(audio['extracted'])} 段，提交 {len(audio['sent'])} 段，"
+            f"新核听 {len(newly_heard)} 条，读取未知 {len(audio['read_unknown'])} 段。"
             "本次可见用量单列，未累加历史用量。"]
 
 

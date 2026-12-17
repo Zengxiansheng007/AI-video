@@ -32,12 +32,12 @@ python -m unittest discover -s tests -p test_ablation.py -v
 - `out/clip/N1/log.jsonl` 每次实际执行一行，例如 `{"g":"N1","scope":"clip","step":"C","code":0}`。保留原始参数、计时和错误详情。C、E、F、A、OCR 都用上表代号，兼容 index 代表 C、probe 和 audio 代表 E。另需成功的 scan 或 extract 行。
 - `out/clip/N1/receipt.json` 登记取证标识 id、group、scope、本次取证耗时 seconds，以及源文件、索引、日志的 SHA-256，字段分别为 source、index、log。
 - observations.json 使用 `{"frozen":"冻结摘要","scope":"clip","rows":[...]}`。各行沿用[八组记录](comparison.md)的 settings、version、engine、candidates、packet_index_sha256、attempts、sent、read、events、gaps、usage 等字段。route 固定 G，mode 固定 visual，scope 取外层。增加 group、trial（1 到 3）、run（取证 id）、session（独立作答会话）、prompt_sha256（含随附文字的实际提示 UTF-8 摘要）、answer_seconds（取证后作答含重试总耗时）。作答受阻记 blocked 和 reason，仍保留已完成的取证记录。
-- attempts 为每个组件登记 step、status，跳过或失败写明 reason。移除项必须且只能有一次 `{"step":"E","status":"skipped","reason":"removed"}`，例中为 N1。策略未触发填具体原因。review 沿用原格式，missing 和新增字段 errors 逐项列出遗漏与错误的统一编号，未评审不填 review。只有匿名人工评审完成且争议已裁决，才标记 human。
+- attempts 为每个组件登记 step、status，跳过或失败写明 reason。移除项必须且只能有一次 `{"step":"E","status":"skipped","reason":"removed"}`，例中为 N1。策略未触发填具体原因。review 沿用原格式，missing 和新增字段 errors 逐项列出遗漏与错误的统一编号，未评审不填 review。匿名人工评审填 `by: "human"`、复核人代号 `reviewer` 和记录出处 `source`。存在争议时保留 `dispute` 和裁决 `decision`。缺证或未决时标记 unverified，不能认定收益。
 - 可见输入与输出相加，缓存和推理子项不重复计入。额外补看、重试、复核等独立计量在 extra 中逐条登记 step、status、usage。plugin 逐次登记 kind、range、usage 和是否已含在总量的 included。未知填 null。只有全程开销已核齐才填 `usage_complete: true`。
 
 pairs 固定五项，按轮列出完整 G 与移除组的运行标识、触发、输入和实际读取变化、用量与秒数。fixed_missing、new_missing、fixed_errors、new_errors 均从移除组往完整 G 看。same_input_different_answer 和跨轮 same_input_variations 标记相同输入的答卷或缺口文本差异，措辞变化也会触发。known_tokens 只合计可见且确认独立的用量，plugin_tokens 逐次保留，无法核齐的 total_tokens 为 null。
 
-结合 limits 阅读结果。未触发、配置改变、同输入、未裁决或未满三轮，均不据此增删依赖。仅在三轮可比的留出任务上，完整 G 每轮达标且补齐同一关键遗漏，或两组均达标且完整 G 每轮可比总用量更低，才列候选 benefit。其余留空。
+结合 limits 阅读结果。输入按实际提示摘要、图片顺序、时标和文件摘要比较，组内帧号仅用于查找原图。未触发、配置改变、同输入、未裁决或未满三轮，均不据此增删依赖。仅在三轮可比的留出任务上，完整 G 每轮达标且补齐同一关键遗漏，或两组均达标且完整 G 每轮可比总用量更低，才列候选 benefit。其余留空。
 
 ## 已知合成片段回归
 

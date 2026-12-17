@@ -27,6 +27,11 @@ def text(value):
     return isinstance(value, str) and bool(value.strip())
 
 
+def setting_differences(settings, policy):
+    return sorted(key for key in set(SETTINGS) | settings.keys()
+                  if key not in policy or key not in settings or settings[key] != policy[key])
+
+
 def interval(pair, bounds):
     start, end = map(seconds, pair)
     require(bounds[0] <= start < end <= bounds[1], "range outside authorized interval")
@@ -244,9 +249,7 @@ def report(args):
         use = normalize(dict(id=row["run"], case=frozen["digest"], route=route,
                              trial=policy["trial"], stage=scope, status="ok", usage=row.get("usage")))
         record["visible_total"] = use["total"]
-        different = [k for k in SETTINGS if row["settings"].get(k) != policy[k]]
-        different.extend(k for k in row["settings"] if k not in SETTINGS and
-                         (k not in policy or row["settings"][k] != policy[k]))
+        different = setting_differences(row["settings"], policy)
         if different:
             result["incompatible"].append(dict(record, different=different))
         else:

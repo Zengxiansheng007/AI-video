@@ -5,8 +5,9 @@ import re
 import sys
 
 from blind import digest, seconds
-from compare import SETTINGS, ids, observation, require, text
+from compare import ids, observation, require, setting_differences, text
 from evaluate import load, save
+from grading import human_reviewed
 from media import local_path, sha256
 from usage import complete_sum, normalize
 
@@ -82,9 +83,7 @@ def capture(row, plan, scope, root):
     base = root if trial == 1 else root / f"round{trial}"
     record = observation(dict(row, route="G", scope=scope, mode="visual"), plan,
                          base / "packs", group=group)
-    record["different"] = sorted(key for key in set(SETTINGS) | row["settings"].keys()
-                                 if key not in plan["policy"]
-                                 or row["settings"].get(key) != plan["policy"][key])
+    record["different"] = setting_differences(row["settings"], plan["policy"])
     if record["review"]:
         ids(record["review"]["missing"])
         ids(record["review"]["errors"])
@@ -97,8 +96,12 @@ def capture(row, plan, scope, root):
 
 
 def fingerprint(row, stage):
-    frames = {f["id"]: (f["time"], f["sha256"]) for f in row["frames"]}
-    return digest([(i, *frames[i]) for i in row[stage]])
+    # IDs are local to a capture. Keep presentation order, timestamps and image bytes.
+    frames = {f["id"]: (float(f["time"]), f["sha256"]) for f in row["frames"]}
+    if stage == "answer":
+        events = [dict(e, evidence=[frames[i] for i in e["evidence"]]) for e in row["events"]]
+        return digest([events, row["gaps"]])
+    return digest([frames[i] for i in row[stage]])
 
 
 def same_input_variations(rows):
@@ -108,12 +111,12 @@ def same_input_variations(rows):
             key = (row["prompt_sha256"], fingerprint(row, "sent"))
             groups.setdefault(key, []).append(row)
     return [[r["run"] for r in group] for group in groups.values()
-            if len({digest([r["events"], r["gaps"]]) for r in group}) > 1]
+            if len({fingerprint(r, "answer") for r in group}) > 1]
 
 
 def passes(row):
     review = row["review"]
-    if not review or review["by"] != "human":
+    if not human_reviewed(review):
         return None
     return bool(not review["missing"]
                 and not review["errors"] and row["windows"]
@@ -127,7 +130,7 @@ def pair(g, n, component):
                     limits=["blocked"], triggered=component in g["triggered"])
     changed = (g["prompt_sha256"] != n["prompt_sha256"]
                or fingerprint(g, "sent") != fingerprint(n, "sent"))
-    different = g["events"] != n["events"] or g["gaps"] != n["gaps"]
+    different = fingerprint(g, "answer") != fingerprint(n, "answer")
     limits = []
     triggered = component in g["triggered"]
     if not triggered:
@@ -139,7 +142,8 @@ def pair(g, n, component):
         limits.append("failed_component")
     if not changed:
         limits.append("same_input")
-    if not all(r["review"] and r["review"]["by"] == "human" for r in (g, n)):
+    passed = [passes(g), passes(n)]
+    if None in passed:
         limits.append("unverified")
     delta = {}
     for key in ("missing", "errors"):
@@ -151,7 +155,7 @@ def pair(g, n, component):
                 limits.append("new_" + key)
         delta["new_" + key], delta["fixed_" + key] = added, fixed
     return dict(component=component, trial=g["trial"], triggered=triggered,
-                passed=[passes(g), passes(n)], runs=[g["run"], n["run"]], input_changed=changed,
+                passed=passed, runs=[g["run"], n["run"]], input_changed=changed,
                 read_changed=fingerprint(g, "read") != fingerprint(n, "read"),
                 same_input_different_answer=not changed and different, limits=limits,
                 known_tokens=[g["known_tokens"], n["known_tokens"]],

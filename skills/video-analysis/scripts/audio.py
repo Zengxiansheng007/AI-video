@@ -139,8 +139,9 @@ def check_claim(claim, sounds, frames):
     if kind in KINDS | {"声音", "发声者"}:
         clear = [item for item in heard if item["status"] != "听不清"]
         if kind == "发声者":
-            clear = [item for item in clear if item["kind"] in ("对白", "旁白")
-                     and item["speaker"] != "未知"]
+            if not any(item["kind"] in ("对白", "旁白") and item["speaker"] != "未知"
+                       and item["speaker"] == claim.get("speaker") for item in clear):
+                raise ValueError("发声者须与该条原声的核听归属一致")
         if not clear or (kind in KINDS and not any(item["kind"] == kind for item in clear)):
             raise ValueError("缺少对应类型的明确核听证据")
 
@@ -153,7 +154,8 @@ def summary(data):
         if "reason" in clip:
             lines.append(f"未核听 {clip['range']} 秒，{quoted(clip['reason'])}")
     for item in sorted(data["items"], key=lambda item: item["start"]):
-        parts = [f"核听 {timestamp(item['start'])}–{timestamp(item['end'])}",
+        source = "沿用核听" if data["clips"][item["clip"]].get("inherited") else "核听"
+        parts = [f"{source} {timestamp(item['start'])}–{timestamp(item['end'])}",
                  item["status"], item["kind"], quoted(item["heard"])]
         for key, name in (("speaker", "发声者"), ("picture", "画面"), ("relation", "音画"),
                           ("basis", "依据"), ("output_basis", "输出依据"), ("reason", "未知原因")):
@@ -186,21 +188,35 @@ def note(run, media, key, doc):
     return {"items": items}
 
 
-def coverage(data, allowed, supported):
-    clips, items = data["clips"], data["items"]
+def gaps(items, allowed):
     unseen = []
     cursor, end = allowed
     for item in sorted(items, key=lambda item: item["start"]):
         if cursor < item["start"]:
             unseen.append([cursor, item["start"]])
         cursor = max(cursor, item["end"])
-    if cursor < end and data["status"] != "无音轨":
+    if cursor < end:
         unseen.append([cursor, end])
+    return unseen
+
+
+def delivery(data, supported, inherited):
+    clips = {k: c for k, c in data["clips"].items() if c.get("inherited", False) == inherited}
     sent = [k for k, clip in clips.items() if clip["sent"]]
-    read = [item["id"] for item in items]
-    return {"status": data["status"], "extracted": {k: c["range"] for k, c in clips.items()},
+    read = [item["id"] for item in data["items"] if item["clip"] in clips]
+    return {"extracted": {k: c["range"] for k, c in clips.items()},
             "sent": sent, "read": read, "supported": sorted(supported.intersection(read)),
-            "read_unknown": [k for k in sent if not clips[k].get("listener")], "unheard": unseen}
+            "read_unknown": [k for k in sent if not clips[k].get("listener")]}
+
+
+def coverage(data, allowed, supported):
+    items = data["items"]
+    has_track = data["status"] != "无音轨"
+    clear = [item for item in items if item["status"] != "听不清"]
+    return {"status": data["status"], **delivery(data, supported, inherited=False),
+            "inherited": delivery(data, supported, inherited=True),
+            "unheard": gaps(items, allowed) if has_track else [],
+            "unverified": gaps(clear, allowed) if has_track else []}
 
 
 def transcribe(run, media, key, folder, language):

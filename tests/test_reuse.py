@@ -84,6 +84,24 @@ class FollowUp(unittest.TestCase):
         self.assertNotIn("170", report)
 
 
+    def test_reused_motion_uses_real_adjacent_frames_without_another_extraction(self):
+        for step, ok in (("0", True), ("1", False)):
+            with self.subTest(step=step):
+                previous = self.start("--step", step)
+                self.identify(previous, "蓝色", 10)
+                run = self.follow(previous)
+                keys = list(read(run / "reuse.json")["frames"].values())
+                event = dict(start=0, end=4, subject="手", change="抬起", basis="模拟标注",
+                             panel="主画面", kind="持续", evidence=keys[:4])
+                reply = dict(sent=keys, read=keys, status="完整通过", gaps=[], events=[event],
+                             claims=[dict(status="已确认", answer="抬起", evidence=keys[:4])])
+                if ok:
+                    self.finish(run, dict(reply, events=[dict(event, evidence=keys[0:6:2])]), ok=False)
+                self.finish(run, reply, ok=ok)
+                if ok:
+                    self.assertEqual(read(run / "coverage.json")["samples"], [])
+                    self.assertEqual(read(run / "timeline.json")[0]["timing"]["seconds"], 0.5)
+
     def test_narrower_authorization_fills_real_endpoints_and_blocks_outside_evidence(self):
         previous = self.start()
         self.identify(previous, "整片蓝色", 170)
@@ -155,18 +173,69 @@ class FollowUp(unittest.TestCase):
         self.assertIn("新增范围", (run / "report.md").read_text(encoding="utf-8"))
 
 
-    def sound(self, run, word):
-        clip = self.cli("audio", "extract", run, "--start", "1", "--end", "2")
+    def listen(self, run, word, start=1, end=2, **details):
+        clip = self.cli("audio", "extract", run, "--start", str(start), "--end", str(end))
         path = self.root / "listen.json"
-        item = dict(start=1, end=2, kind="提示音", heard=word, status="核实无语音")
+        item = dict(start=start, end=end, kind="提示音", heard=word, status="核实无语音") | details
         path.write_text(json.dumps(dict(listener="测试记录", items=[item])), encoding="utf-8")
         new, = self.cli("audio", "note", run, clip["id"], path)["items"]
+        return clip, new
+
+    def sound(self, run, word):
+        clip, new = self.listen(run, word)
         self.finish(run, dict(sent=[], read=[],
                               events=[dict(start=1, end=2, subject="音轨", change=word,
                                            evidence=[new["id"]])], gaps=[], status="完整通过",
                               claims=[dict(status="已确认", kind="提示音", answer=word,
                                            evidence=[new["id"]])]))
         return clip["sha256"]
+
+    def test_audio_expansion_requires_clear_listening_across_both_added_ranges(self):
+        track = self.video.with_suffix(".wav")
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+                        "sine=f=300:d=4:r=16000", track], check=True)
+        prior = self.start("--start", "1", "--end", "2", "--audio", track)
+        self.sound(prior, "低音")
+        run = self.follow(prior, "--full", "--audio", track, "--listen")
+        _, repeat = self.listen(run, "低音")
+        ids = [repeat["id"]]
+        reply = dict(sent=[], read=[], status="完整通过", gaps=[],
+                     events=[dict(start=0, end=4, subject="音轨", change="低音", evidence=ids)],
+                     claims=[dict(status="已确认", kind="提示音", answer="低音", evidence=ids)])
+        self.finish(run, reply, ok=False)
+        ids.append(self.listen(run, "低音", 0, 1)[1]["id"])
+        ids.append(self.listen(run, "低音", 2, 3)[1]["id"])
+        self.finish(run, reply, ok=False)
+        self.listen(run, "不明", 3, 4, status="听不清", reason="重叠")
+        self.finish(run, reply, ok=False)
+        ids.append(self.listen(run, "低音", 3, 4)[1]["id"])
+        self.finish(run, reply)
+        self.assertEqual(read(run / "coverage.json")["audio"]["unheard"], [])
+
+    def test_reused_audio_receipts_separate_prior_and_current_delivery(self):
+        track = self.video.with_suffix(".wav")
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+                        "sine=f=300:d=4:r=16000", track], check=True)
+        args = ["--start", "1", "--end", "2", "--audio", track]
+        prior = self.start(*args)
+        self.sound(prior, "低音")
+        past = read(prior / "coverage.json")["audio"]
+        run = self.follow(prior, *args, "--listen")
+        clip = self.cli("audio", "extract", run, "--start", "1", "--end", "2")
+        self.cli("audio", "discard", run, clip["id"], "--sent", "--reason", "未确认返回")
+        events = read(run / "reuse.json")["events"]
+        self.finish(run, dict(sent=[], read=[], events=events, gaps=["本次读取未知"], status="部分完成",
+                              claims=[dict(kind="提示音", answer="旧段低音", status="已确认",
+                                           evidence=past["read"])]))
+        audio = read(run / "coverage.json")["audio"]
+        self.assertEqual(audio["extracted"], {clip["id"]: [1, 2]})
+        self.assertEqual(audio["sent"], [clip["id"]])
+        self.assertEqual(audio["read_unknown"], [clip["id"]])
+        self.assertEqual(audio["read"], [])
+        self.assertEqual(audio["supported"], [])
+        self.assertEqual(audio["unheard"], [])
+        for name in ("extracted", "sent", "read", "supported", "read_unknown"):
+            self.assertEqual(audio["inherited"][name], past[name])
 
     def test_added_listening_covers_only_approved_seconds_and_rechecks_replaced_track(self):
         track = self.video.with_suffix(".wav")

@@ -41,6 +41,15 @@ def classify(fact, key, text, observations):
     return None
 
 
+def resolved(review):
+    return not review.get("dispute") or bool((review.get("decision") or "").strip())
+
+
+def human_reviewed(review):
+    return bool(review and review["by"] == "human" and resolved(review)
+                and (review.get("source") or "").strip() and (review.get("reviewer") or "").strip())
+
+
 def question(rule, answer, review):
     direct = list(map(seconds, review["direct"]))
     if (review["by"] not in {"ai", "human"} or not review["note"].strip()
@@ -50,9 +59,6 @@ def question(rule, answer, review):
     if not set(direct) <= set(answer["evidence"]):
         raise ValueError("unavailable evidence")
     timing, missing, errors = distances(answer["times"], direct, rule["windows"], rule["tolerance"])
-    resolved = not review.get("dispute") or bool(review.get("decision", "").strip())
-    human = bool(resolved and review["by"] == "human" and review.get("source", "").strip()
-                 and review.get("reviewer", "").strip())
     hits, mistakes = [], {}
     unsupported = len(review["unsupported"])
     for key, fact in rule["facts"].items():
@@ -62,10 +68,10 @@ def question(rule, answer, review):
             unsupported += int(error == "unknown")
         else:
             hits.append(key)
-    correct = timing and not mistakes and not unsupported and resolved
+    correct = timing and not mistakes and not unsupported and resolved(review)
     return dict(hits=hits, mistakes=mistakes, unsupported=unsupported,
                 timing=timing, time_errors=errors, missing_windows=missing,
-                correct=correct, human_reviewed=human, review=review)
+                correct=correct, human_reviewed=human_reviewed(review), review=review)
 
 
 def paper(rules, answers, reviews):
