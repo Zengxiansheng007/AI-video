@@ -34,6 +34,10 @@ python $h inventory "$p/result.json"
 
 ## 判读
 
+- 交界事件至少给两个按时间排列、互不重叠的证据窗，可以首尾相接，如 `[[4,5],[5,6]]`。同一时间点只能落入一侧。冻结、发问及出报告均核对此约束。
+- 台账与封存日志须逐项一致，尤其是 `basis`、`complete`、`billing`、`usage`、`meter`、`maintenance`、`seconds`、`cost` 和插件调用清单 `plugin`。封存时即记录实际值，无调用填空数组。缺测保留未知，不能事后改填增量或零费用。日志不符会标出 `missing_proof`。
+- `charge_to` 可直接指向同轮同组的 `clip`、`version` 或 `reuse`。各类 `side_tasks` 的 `attempt_ids` 列出父项及独立计量的补看、复核和插件，已含明细只保留在 `attempts`。侧任务不进入主周期。`accounting.stages` 按原始步骤列示，不能再与任务合计相加。累计量、计量缺口或封存冲突影响的任务总量及相关周期统计留空，`known_total` 仅供回查可见记录。
+
 - `tags` 标明特殊核查项。混合交界 `boundary` 在交界两侧各给窗口，漫画画面与字变用 `comic_changes`，真人小窗文字用 `inset_text`，教程未抽查段用 `unsampled`。声音事件用 `audio`，可附 `dialogue`、`tone`、`pause`、`effect`、`conflict` 或 `subtitle_shift`。有轨时只认同条件获准原声、交付和实际听到的区间，以及复核者 `heard_original` 确认的窗内直接证据。无音轨记 `audio: "none"`，仅评无声任务。
 - `ledger.json` 绑定冻结摘要。按发生顺序填 `attempts`，缺测原因填 `reasons`。没有答卷或意见时省去 `--answers --key --reviews`，未执行时 `attempts` 填空数组。首问和追问分别为 `full`、`follow`，新会话复用、限定区间、换版分别用 `reuse`、`clip`、`version`，单列在 `side_tasks`。
 - 每次用宿主实际增量，`basis` 填 `increment`，`meter` 指向唯一计量记录。按[用量表](README.md)记录输入输出及其子项、失败重试、实际增量秒数、额外费用和维护负担。仅在核实全额计入后填 `complete: true`。`billing` 逐项列 `included` 已含、`none` 未用或 `unknown` 缺测；另计复核、补看、插件填 `separate`，相应行以 `charge_to` 关联，已含明细用 `included_in`。父行 `plugin` 填插件行 ID 列表。仅 G 可按授权列必要裁片，含 `metadata` 或 `analysis` 和原片 `range`，不允许拼成整片，额外付费上限为零。

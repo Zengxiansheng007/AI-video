@@ -69,6 +69,19 @@ class Holdout(unittest.TestCase):
         write(self.root / "rules.json", self.rules)
         self.assertIn("request", self.cli("freeze", "rules.json", ok=False))
 
+    def test_boundary_requires_ordered_disjoint_windows_even_with_a_valid_generic_digest(self):
+        self.rules = self.freeze()["rubric"]
+        for windows in ([[4, 6], [4, 6]], [[5, 6], [4, 5]], [[4, 6], [5, 7]], [[3, 4], [4, 6], [5, 7]]):
+            with self.subTest(windows=windows):
+                self.rules["questions"]["change"]["windows"] = windows
+                write(self.root / "rules.json", self.rules)
+                self.assertIn("boundary", self.cli("freeze", "rules.json", ok=False))
+        generic = self.cli("freeze", "rules.json", script="evaluate.py")
+        write(self.root / "frozen.json", generic)
+        self.ledger = dict(frozen=generic["digest"], attempts=[])
+        self.assertIn("boundary", self.cli("request", "frozen.json", ok=False))
+        self.assertIn("boundary", self.report(ok=False))
+
     def report(self, ok=True):
         write(self.root / "ledger.json", self.ledger)
         args = []
@@ -136,6 +149,29 @@ class Holdout(unittest.TestCase):
         self.assertIsNone(result["routes"]["G"]["cycle_stats"])
         self.assertIn("failed", result["accounting"]["unknown_ids"])
 
+    def test_linked_side_task_costs_stay_out_of_cycles_and_count_only_once(self):
+        self.rules["conditions"]["allow_clip"] = True
+        rows = self.run_batch()
+        for index, (task, charge) in enumerate(zip(("clip", "version", "reuse"),
+                                                   ("plugin", "extra", "review")), 1):
+            parent = dict(rows[0], id=task, stage=task, session=task, meter=task,
+                          billing=dict(rows[0]["billing"], **{charge: "separate"}),
+                          plugin=["plugin"] if charge == "plugin" else [])
+            child = dict(rows[0], id=charge, stage=charge, charge_to=task, meter=charge,
+                         usage=dict(input_tokens=index, output_tokens=1), seconds=index)
+            if charge == "plugin":
+                child.update(kind="analysis", range=[0, 2])
+            rows.extend([parent, child, dict(rows[0], stage="extra", id=task+"-detail", included_in=task)])
+        report = self.report()
+        for task, total, elapsed in (("clip", 104, 6), ("version", 105, 7), ("reuse", 106, 8)):
+            self.assertEqual(report["side_tasks"][task]["total"], total)
+            self.assertEqual(report["side_tasks"][task]["seconds"], elapsed)
+        self.assertEqual(report["routes"]["G"]["rounds"][0]["visible"]["total"], 106)
+        self.assertEqual(report["accounting"]["usage"]["total"], 887)
+        self.assertFalse(report["accounting"]["unpaired"])
+        rows[-2]["trial"] = 2
+        self.assertIn("charge_to", self.report(ok=False))
+
     def review_batch(self, omit=False):
         rows = self.run_batch()
         papers = []
@@ -186,10 +222,52 @@ class Holdout(unittest.TestCase):
                        capture=f"capture-{uid}", sent=[[8, 10]], heard=[[8.8, 9.8]], listen="original")
             if rehearsal:
                 row.update(complete=False, usage=None, meter=None, heard=[], listen="transcript")
-            trace = json.dumps(row, ensure_ascii=False).encode()
-            row["log"] = hashlib.sha256(trace).hexdigest()
-            (self.root / "logs" / (row["log"] + ".json")).write_bytes(trace)
+            self.seal(row)
         return rows
+
+    def seal(self, row, **overrides):
+        record = {k: v for k, v in row.items() if k != "log"}
+        trace = json.dumps(record | overrides, ensure_ascii=False).encode()
+        row["log"] = hashlib.sha256(trace).hexdigest()
+        (self.root / "logs" / (row["log"] + ".json")).write_bytes(trace)
+
+    def test_ledger_cannot_turn_sealed_charges_or_missing_measurements_into_valid_increments(self):
+        rows = self.measured_batch()
+        changes = [dict(basis="cumulative"), dict(complete=False), dict(cost=1), dict(seconds=21),
+                   dict(billing=dict(rows[0]["billing"], tools="unknown")), dict(plugin=["hidden"])]
+        for row, changed in zip(rows[::2], changes):
+            self.seal(row, **changed)
+        result = self.report()
+        self.assertEqual(result["qualified"], [])
+        for route in result["routes"].values():
+            for item in route["rounds"]:
+                self.assertIn("missing_proof", item["limits"])
+                self.assertIsNone(item["visible"]["total"])
+                self.assertIsNone(item["visible"]["cost"])
+                self.assertIsNone(item["visible"]["seconds"])
+            self.assertIsNone(route["cycle_stats"])
+
+    def test_conflicting_supplemental_receipt_and_undeclared_side_plugin_stay_with_their_task(self):
+        self.rules["conditions"]["allow_clip"] = True
+        rows = self.measured_batch()
+        rows[0]["billing"]["review"] = "separate"
+        self.seal(rows[0])
+        review = dict(id="check", route="G", trial=1, stage="review", status="ok",
+                      charge_to=rows[0]["id"], usage=dict(input_tokens=2, output_tokens=1),
+                      meter="review", cost=0, seconds=1, complete=True, basis="increment",
+                      maintenance="base")
+        self.seal(review, cost=1)
+        clip = dict(rows[0], stage="clip", id="clip", session="side", archive="side",
+                    capture="side", meter="clip", plugin=["unbilled"])
+        self.seal(clip)
+        rows.extend([review, clip])
+        report = self.report()
+        self.assertEqual(report["qualified"], ["H"])
+        self.assertIn("missing_proof", report["routes"]["G"]["rounds"][0]["limits"])
+        self.assertTrue(report["side_tasks"]["clip"]["plugin_unaccounted"])
+        self.assertIsNone(report["side_tasks"]["clip"]["total"])
+        self.seal(review)
+        self.assertEqual(self.report()["qualified"], ["G", "H"])
 
     def test_only_three_isolated_cold_cycles_from_the_formal_whole_input_can_qualify(self):
         rows = self.measured_batch()
@@ -247,6 +325,7 @@ class Holdout(unittest.TestCase):
         rows = self.measured_batch()
         rows[0]["plugin"] = ["call"]
         rows[0]["billing"]["plugin"] = "separate"
+        self.seal(rows[0])
         result = self.report()
         self.assertIn("plugin_unaccounted", result["routes"]["G"]["rounds"][0]["limits"])
         self.assertIsNone(result["routes"]["G"]["cycle_stats"])
@@ -279,6 +358,23 @@ class Holdout(unittest.TestCase):
         self.assertIn("tone", report["unverified"])
         self.assertIn("comic_changes", report["unverified"])
         self.assertEqual(report["missing_samples"]["drama"], ["normal", "hard", "holdout"])
+
+    def test_incomplete_or_cumulative_metering_never_leaks_into_cycle_or_group_totals(self):
+        rows = self.run_batch()
+        rows[0]["basis"] = "cumulative"
+        rows[7]["complete"] = False
+        rows[8]["billing"]["tools"] = "unknown"
+        report = self.report()
+        self.assertIsNone(report["routes"]["G"]["cycle_stats"])
+        self.assertEqual(report["routes"]["H"]["cycle_stats"]["median"], 106)
+        for cycle in report["accounting"]["cycles"]:
+            if cycle["route"] == "G":
+                self.assertIsNone(cycle["total"])
+        for group in report["accounting"]["groups"]:
+            for field in ("median", "minimum", "maximum"):
+                self.assertEqual(group[field], None if group["route"] == "G" else
+                                 report["routes"]["H"]["cycle_stats"][field])
+        self.assertEqual(report["accounting"]["attempts"][0]["usage"]["input_tokens"], 100)
 
     def test_visible_totals_cannot_stand_for_incremental_costs_or_continuous_sessions(self):
         rows = self.measured_batch()
