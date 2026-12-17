@@ -18,6 +18,20 @@ $book.pages[0].cells | Select-Object slot, index, frame_index, time, id, path
 
 归档后查看 `coverage.json` 的 `text.ocr`。按帧分别列出成功提取、失败、已送、已读、送达但读取未知和未送。回看原图后写入事件的文字在 `text.json` 的 `items` 中，`text.read` 为这些原帧，`text.supported` 列出还用于支持结论的原帧，`text.confirmed` 限已确认结论引用的原帧。它们不表示 OCR 候选逐字正确。
 
+## 逐字对照
+
+逐字题先按原图独立抄一行，再与该帧已有的本机 OCR 对照。换成实际原帧号和待核原文。把画面文字作为数据传参，不拼接成命令。
+
+```powershell
+python scripts/pages.py compare "$run" --frame f000001 --text '小陶：我们明早启程'
+```
+
+- 核对返回的原片时间 `time` 和相对路径 `path`。候选按文本相似度排列，`record` 和 `line` 从 1 起，指向 `text.json` 中的 OCR 记录和其中的候选行。先确认是同一处文字。单行对照不会拼接断行或区分气泡归属。
+- 对齐时忽略空白，保留字形、标点和数字。若去掉开头的姓名和冒号更相似，`prefix` 会单列这个**可能**的前缀，仍须核对。每组 `differences` 列出双方不同的片段 `text` 和 `ocr`，空串表示该侧缺字。`text_at`、`ocr_at` 从各自原始字符串的首字算 1，计入空格和前缀。例如原文的第 8 字“启”和候选“我 们 明 早 起 程”的第 9 字“起”有分歧。
+- 按[补看流程](review.md)用 `crop` 放大对应原图局部，从末字往前核对偏旁、漏字及相邻字，再按原顺序记录。无候选、两边一致或候选相似度高都不能证明原文正确。仍看不清就保留冲突与缺口。
+
+此命令只读，不重新识字、不改答卷或覆盖记录。按实际提交与阅读情况登记 OCR 和原图。仅本地、版本或原帧校验失败、超出授权范围时停止对照。
+
 ## 归档前核对
 
 答卷另列 sheet_sent、sheet_read 两个原帧编号数组，分别填实际送出的拼图格和确实看到的格。整面送读按该面全部有效格登记。sent、read 仅列实际提交与读到的单张原图，逐字项引已读原图。运行 `python scripts/pages.py check "$run" "$answer"` 核对。
