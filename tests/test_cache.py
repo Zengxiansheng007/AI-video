@@ -16,6 +16,13 @@ def read(path):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def corrupt_audio(path):
+    data = bytearray(path.read_bytes())
+    pos = data.index(b"mdat") + 4
+    data[pos:pos + 4096] = bytes(4096)
+    path.write_bytes(data)
+
+
 class Cache(unittest.TestCase):
     def setUp(self):
         root = Path(tempfile.gettempdir()) / uuid.uuid4().hex
@@ -135,17 +142,82 @@ class Cache(unittest.TestCase):
         return self.cli(SCRIPTS / "cache.py", "--root", self.cache,
                         "--archive", self.library, *args)["items"]
 
+    def test_direct_entry_never_searches_other_folders(self):
+        self.cache = self.item()
+        self.item(2)
+        one, other = self.select("--pick", "title=教程", "--pick", "bv=BVtest", "p=2")
+        self.assertEqual(one.get("selected", {}).get("p"), 1)
+        self.assertIn("无匹配", other["reason"])
+
+    def test_reviewed_duration_uses_real_end_and_records_nominal_gap(self):
+        info = self.item(duration=3.75) / "videoInfo.json"
+        info.write_text(json.dumps(read(info) | {"duration": 5}), encoding="utf-8")
+        pick = ("--pick", "title=教程", "duration=5", "--last", "1")
+        strict, = self.select(*pick)
+        self.assertIn("时长", strict["reason"])
+        self.assertFalse(self.library.exists())
+        chosen, = self.select(*pick, "--reviewed-duration")
+        self.assertEqual(chosen["range"], [2.75, 3.75])
+        self.assertEqual(chosen["duration_delta"], 1.25)
+        media = read(Path(chosen["run"]) / "media.json")
+        cache = media["cache"]
+        self.assertEqual([cache["duration"], media["duration"], cache["duration_delta"]], [5, 3.75, 1.25])
+        self.assertTrue(cache["duration_reviewed"])
+        self.assertEqual(cache["audio_decoded"], [2.75, 3.75])
+
+    def test_default_identifies_reviewable_difference_without_assuming_completion(self):
+        info = self.item() / "videoInfo.json"
+        info.write_text(json.dumps(read(info) | {"duration": 6}), encoding="utf-8")
+        strict, = self.select("--pick", "bv=BVtest")
+        self.assertIn("标称 6 秒", strict["reason"])
+        self.assertIn("实长 4.000 秒", strict["reason"])
+        self.assertIn("复核", strict["reason"])
+        reviewed, = self.select("--reviewed-duration", "--pick", "bv=BVtest")
+        self.assertEqual(reviewed["duration_delta"], 2)
+        self.assertEqual(reviewed["range"], [0, 4])
+
+    def test_review_rejects_other_durations_incomplete_downloads_and_overruns(self):
+        info = self.item() / "videoInfo.json"
+        base = read(info) | {"duration": 6}
+        for changes, reason in [
+            ({"duration": 7}, "时长"), ({"duration": 2}, "时长"), ({"duration": 5.5}, "时长"),
+            ({"duration": "6"}, "时长"), ({"progress": 99}, "下载"), ({"loadedSize": 1}, "下载"),
+            ({"status": "pending"}, "下载"), ({"totalSize": 1, "loadedSize": 1}, "大小"),
+            ({"status": None}, "时长"), ({}, "范围"),
+        ]:
+            with self.subTest(changes=changes):
+                data = {k: v for k, v in (base | changes).items() if v is not None}
+                info.write_text(json.dumps(data), encoding="utf-8")
+                blocked, = self.select("--reviewed-duration", "--pick", "bv=BVtest",
+                                       "--end", "2" if changes else "5")
+                self.assertIn(reason, blocked["reason"])
+        self.assertFalse(self.library.exists())
+
+    def test_review_applies_to_one_unambiguous_pick_and_still_checks_sync_and_decode(self):
+        first = self.item()
+        for folder in (first, self.item(2, audio=2)):
+            info = folder / "videoInfo.json"
+            info.write_text(json.dumps(read(info) | {"duration": 6}), encoding="utf-8")
+        pick = ("--reviewed-duration", "--pick", "bv=BVtest")
+        ambiguous, = self.select(*pick)
+        self.assertEqual(ambiguous["status"], "待选择")
+        many = self.select(*pick, "p=1", "--pick", "bv=BVtest", "p=2")
+        for item in many:
+            self.assertIn("复核", item["reason"])
+        skew, = self.select(*pick, "p=2")
+        self.assertIn("音画", skew["reason"])
+        corrupt_audio(first / "a.m4s")
+        corrupt, = self.select(*pick, "p=1")
+        self.assertIn("解码", corrupt["reason"])
+        self.assertFalse(self.library.exists())
+
     def test_duration_sync_audio_decode_and_sidecar_version(self):
         sub = self.item() / "clip.srt"
         sub.write_text("1\n00:00:01,000 --> 00:00:02,000\nhello\n", encoding="utf-8")
         self.item(2, audio=2)
         info = self.item(3) / "videoInfo.json"
         info.write_text(json.dumps(read(info) | {"duration": 9}), encoding="utf-8")
-        audio = self.item(4) / "a.m4s"
-        data = bytearray(audio.read_bytes())
-        pos = data.index(b"mdat") + 4
-        data[pos:pos + 4096] = bytes(4096)
-        audio.write_bytes(data)
+        corrupt_audio(self.item(4) / "a.m4s")
         good, skew, wrong, corrupt = self.select(
             "--pick", "bv=BVtest", "p=1", "--pick", "bv=BVtest", "p=2",
             "--pick", "bv=BVtest", "p=3", "--pick", "bv=BVtest", "p=4", "--end", "2")
