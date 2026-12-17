@@ -108,6 +108,8 @@ class Tutorial(unittest.TestCase):
         for kind, source in [("选中", 1), ("点击", 2), ("提交", 3), ("输出", 4)]:
             claim = dict(step="调整时长", kind=kind, answer=kind, evidence=[f"f{source+1:06}"])
             self.steps(run, clues, claim, ok=False)
+            self.cli("finalize", run, self.root / "reply.json", ok=False)
+            self.assertFalse((run / "report.md").exists())
         click = self.event(5, "点击", "保存")
         claim = dict(step="调整时长", kind="点击", answer="点击保存", evidence=["f000006"])
         self.steps(run, clues + [click], claim, ok=False)

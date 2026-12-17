@@ -123,6 +123,8 @@ def validate(reply, frames, run, allowed):
         raise ValueError("请记录缺口及其影响")
     elif reply["status"] == "部分完成" and not cited:
         raise ValueError("缺少支持证据，应报分析受阻")
+    from tutorial import check_steps
+    check_steps(reply, frames)
     return data, sounds
 
 
