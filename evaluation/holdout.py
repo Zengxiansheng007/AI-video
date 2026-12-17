@@ -90,6 +90,9 @@ def billing_gaps(row, rows, duplicate_meters):
         missing.append("meter_basis")
     if not text(row.get("meter")) or not text(row.get("maintenance")) or row.get("complete") is not True:
         missing.append("incomplete_log")
+    for key in ("cost", "seconds"):
+        if row.get(key) is None:
+            missing.append(key)
     if row["stage"] not in (*STAGES, *SIDE_TASKS):
         return missing
     billing = row.get("billing") or {}
@@ -126,18 +129,20 @@ def account(rows, frozen, duplicates, root):
         if row.get("seconds") is not None:
             seconds(row["seconds"])
     incomplete = check_plugins(c, rows)
-    invalid_logs = {r.get("included_in", r["id"]) for r in rows if "log" in r and not logged(root, r)}
-    accounting = summarize(rows)
+    invalid_logs = {r.get("included_in", r["id"]) for r in rows if not logged(root, r)}
+    gaps = {r["id"]: missing for r in rows if (missing := billing_gaps(r, rows, duplicates["meter"]))}
+    for uid in invalid_logs:
+        gaps.setdefault(uid, []).append("missing_proof")
+    accounting = summarize(rows, unmeasured=incomplete | gaps.keys())
     by_id = {r["id"]: r for r in accounting["attempts"]}
     for task in (*accounting["cycles"], *accounting["side_tasks"].values()):
         billed = [by_id[key] for key in task["attempt_ids"]]
         for field in ("seconds", "cost"):
             task[field] = complete_sum(r.get(field) for r in billed)
         task["plugin_unaccounted"] = bool(incomplete.intersection(task["attempt_ids"]))
-        task["billing_gaps"] = {r["id"]: missing for r in billed
-                                if (missing := billing_gaps(r, rows, duplicates["meter"]))}
-        for uid in sorted(invalid_logs.intersection(task["attempt_ids"])):
-            task["billing_gaps"].setdefault(uid, []).append("missing_proof")
+        task["billing_gaps"] = {uid: gaps[uid] for uid in task["attempt_ids"] if uid in gaps}
+        task["missing_proof"] = bool(invalid_logs.intersection(task["attempt_ids"]))
+        if task["missing_proof"]:
             task.update(seconds=None, cost=None)
         task["measured"] = (not task["plugin_unaccounted"] and not task["billing_gaps"]
                             and task["total"] is not None and task["seconds"] is not None
@@ -147,8 +152,6 @@ def account(rows, frozen, duplicates, root):
     cycles = {}
     for cycle in accounting["cycles"]:
         first, follow = by_id[cycle["first_id"]], by_id[cycle["follow_id"]]
-        cycle["missing_proof"] = ("log" not in first or "log" not in follow
-                                  or bool(invalid_logs.intersection(cycle["attempt_ids"])))
         cycle["continuous"] = text(first.get("session")) and first["session"] == follow.get("session")
         if not cycle["measured"] or not cycle["continuous"]:
             cycle.update(first=None, follow=None, total=None)

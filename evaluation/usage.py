@@ -51,7 +51,7 @@ def linked(row, field, by_id):
     return parent
 
 
-def summarize(rows):
+def summarize(rows, *, unmeasured=()):
     if not rows:
         raise ValueError("missing attempts")
     rows = [normalize(row) for row in rows]
@@ -69,6 +69,10 @@ def summarize(rows):
             if "charge_to" in row:
                 raise ValueError(f"{row['id']}: ambiguous accounting")
             continue
+        if row["id"] in unmeasured or row.get("basis", "increment") != "increment":
+            # Keep the source reading on the attempt. No part of it is an additive delta.
+            row["total"] = None
+            row = dict(row, usage={})
         counted.append(row)
         stages[row["stage"]].append(row)
         parent = row
