@@ -43,27 +43,51 @@ def execute(args):
     return result
 
 
-def probe(path):
+def prefix_size(path):
+    if path.suffix.lower() == ".m4s":
+        with path.open("rb") as f:
+            header = f.read(17)
+        if header.startswith(b"000000000") and header[13:17] == b"ftyp":
+            return 9
+    return 0
+
+
+def input_args(path):
+    """Rebuild FFmpeg options from a local file, including prefixed Bilibili tracks."""
     path = local_path(path)
     if not path.is_file():
         raise ValueError("本机素材不存在或不可读")
+    offset = prefix_size(path)
+    if offset:
+        source = f"subfile,,start,{offset},end,{path.stat().st_size},,:{path}"
+        return ["-protocol_whitelist", "file,subfile", "-format_whitelist", "mov", "-i", source]
+    return [*LOCAL, "-i", str(path)]
+
+
+def probe(path):
     fields = ("format=format_name,duration,start_time:stream=index,codec_name,codec_type,"
               "time_base,start_time,duration,width,height,avg_frame_rate,sample_rate,channels:"
               "stream_disposition=attached_pic:stream_tags=language")
-    return json.loads(execute(["ffprobe", "-v", "error", *LOCAL, "-show_entries", fields,
-                               "-of", "json", path]).stdout)
+    return json.loads(execute(["ffprobe", "-v", "error", "-show_entries", fields,
+                               "-of", "json", *input_args(path)]).stdout)
 
 
 def sample(media, folder, start, end, step, offset):
     """Keep actual decoded PTS instead of inferring them from nominal frame rate."""
+    prefix = ""
+    if "cache" in media:
+        run_id = media["cache"]["run_id"]
+        if not re.fullmatch("[0-9a-f]{16}", run_id):
+            raise ValueError("无效的缓存任务编号")
+        prefix = run_id + "-"
     choose = f"gte(t,{start})*lt(t,{end})"
     if step:
         choose += f"*(isnan(prev_selected_t)+gte(t-prev_selected_t,{step}))"
     result = execute([
         "ffmpeg", "-hide_banner", "-nostdin", "-nostats", "-xerror", "-copyts", "-start_at_zero",
-        "-ss", str(start), "-t", str(end - start), *LOCAL, "-i", media["source"],
+        "-ss", str(start), "-t", str(end - start), *input_args(media["source"]),
         "-map", f"0:{media['video_index']}", "-vf", f"select='{choose}',showinfo",
-        "-fps_mode", "passthrough", "-start_number", str(offset + 1), folder / "f%06d.png"])
+        "-fps_mode", "passthrough", "-start_number", str(offset + 1), folder / (prefix + "f%06d.png")])
     frames = []
     timebase = None
     for line in result.stderr.splitlines():
@@ -77,7 +101,7 @@ def sample(media, folder, start, end, step, offset):
             time = float(int(pts[1]) * timebase)
             if not start <= time < end:
                 raise ValueError("无法核实原片时间，停止保存")
-            key = f"f{offset + len(frames) + 1:06}"
+            key = f"{prefix}f{offset + len(frames) + 1:06}"
             image = folder / f"{key}.png"
             frames.append({"id": key, "time": time, "path": "frames/" + image.name,
                            "sha256": sha256(image)})
