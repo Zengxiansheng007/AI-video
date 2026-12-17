@@ -36,14 +36,18 @@ def timestamp(seconds):
     return f"{prefix}{minutes:02}:{elapsed // 1000:02}.{elapsed % 1000:03}"
 
 
-def links(ids, frames):
+def links(ids, frames, sounds):
     return " · ".join(
         f"[{timestamp(frame['time'])}]({frame['path']})"
-        for frame in sorted((frames[k] for k in ids), key=lambda f: f["time"])
+        for frame in sorted((frames[k] for k in ids if k in frames), key=lambda f: f["time"])
+    ) + "".join(
+        f" [核听 {timestamp(s['start'])}–{timestamp(s['end'])}](transcript.json) "
+        f"{quoted(s['kind'])} {quoted(s['heard'])}"
+        for s in (sounds[k] for k in ids if k in sounds)
     )
 
 
-def chronology(events, frames, allowed):
+def chronology(events, frames, allowed, sounds):
     start, end = map(timestamp, allowed)
     parts = ["# 时间线", f"原片 {start}–{end}。点击时间查看原帧。未列出的时段不代表没有变化。"]
     if not events:
@@ -55,7 +59,7 @@ def chronology(events, frames, allowed):
                            ("uncertainty", "未确认")):
             if event.get(key):
                 parts.append(f"**{label}**　{quoted(event[key])}")
-        parts.append(links(event["evidence"], frames))
+        parts.append(links(event["evidence"], frames, sounds))
     parts.append("[返回报告](report.md) · [精确时间数据](timeline.json)")
     return "\n\n".join(parts) + "\n"
 
@@ -72,14 +76,33 @@ def validate(reply, frames, run, allowed):
                 and frame["path"] == f"frames/{key}.png"
                 and sha256(run / frame["path"]) == frame["sha256"]):
             raise ValueError("原帧已更改或不在允许范围内")
+    from audio import check_claim, check_note, ledger
+    data = ledger(run, load(run / "media.json"))
+    if any(c["pending"] for c in data["clips"].values()) or next(run.glob("a*.wav"), None):
+        raise ValueError("请完成回听或清理临时原声")
+    sounds = {item["id"]: item for item in data["items"]}
+    for item in sounds.values():
+        clip = data["clips"][item["clip"]]
+        check_note(item, clip, allowed)
+        if not clip["sent"] or not clip["listener"]:
+            raise ValueError("缺少核听依据")
     cited = set()
     for event in reply["events"]:
         start, end = check_range(event["start"], event["end"], allowed)
         ids = set(event["evidence"])
-        if not event["subject"] or not event["change"] or not ids or not ids <= read:
+        if not event["subject"] or not event["change"] or not ids or not ids <= read | sounds.keys():
             raise ValueError("事件需有对象、变化及已读证据")
-        if any(not start <= frames[key]["time"] < end for key in ids):
+        if event.get("text") and not ids & read:
+            raise ValueError("画面文字需引用已读原帧，听到的内容用核听记录")
+        if any(not start <= frames[key]["time"] < end for key in ids & read):
             raise ValueError("事件证据时间不在事件内")
+        heard = [sounds[k] for k in event["evidence"] if k in sounds]
+        if any(not start <= item["start"] < item["end"] <= end for item in heard):
+            raise ValueError("事件证据时间不在事件内")
+        if heard:
+            event["audio"] = heard
+        elif event.get("audio"):
+            raise ValueError("事件原声需引用核听编号")
         cited.update(ids)
     if not reply["claims"] or reply["status"] not in ("完整通过", "部分完成", "分析受阻"):
         raise ValueError("缺少回答或任务状态")
@@ -90,6 +113,7 @@ def validate(reply, frames, run, allowed):
             raise ValueError("回答需标明可信度")
         if not ids <= cited or (status != "无法确认" and not ids):
             raise ValueError("回答须引用时间线中的已读证据")
+        check_claim(claim, sounds, read)
         if status != "已确认" and not claim.get("reason"):
             raise ValueError("推断或无法确认需说明原因")
     if reply["status"] == "完整通过":
@@ -99,6 +123,7 @@ def validate(reply, frames, run, allowed):
         raise ValueError("请记录缺口及其影响")
     elif reply["status"] == "部分完成" and not cited:
         raise ValueError("缺少支持证据，应报分析受阻")
+    return data, sounds
 
 
 def finalize(args):
@@ -114,45 +139,49 @@ def record(run, reply):
     frames = {frame["id"]: frame for frame in coverage["frames"]}
     if media["local_only"] and (reply["sent"] or reply["read"]):
         raise ValueError("仅本地，禁止提交任何素材")
-    validate(reply, frames, run, media["range"])
+    transcript, sounds = validate(reply, frames, run, media["range"])
     events = sorted(reply["events"], key=lambda event: event["start"])
     supported = set()
     lines = []
     for claim in reply["claims"]:
         ids = claim.get("evidence", [])
-        supported.update(ids)
+        if claim["status"] != "无法确认":
+            supported.update(ids)
         lines.append(f"**{claim['status']}** {quoted(claim['answer'])}")
         if claim.get("reason"):
             lines.append(quoted(claim["reason"]))
         if ids:
-            lines.append("原片　" + links(ids, frames))
-    text = [{k: e[k] for k in ("start", "end", "text", "position", "evidence")}
+            lines.append("原片　" + links(ids, frames, sounds))
+    text = [{**{k: e[k] for k in ("start", "end", "text", "position")},
+             "evidence": [k for k in e["evidence"] if k in frames]}
             for e in events if e.get("text")]
-    has_audio = bool(media["audio"]) or any(s["codec_type"] == "audio" for s in media["streams"])
-    transcript = {"status": "有轨未听" if has_audio else "无音轨", "items": []}
+    from audio import coverage as sound_coverage, summary as sound_summary
     usage = {"tokens": "未知", **reply.get("usage", {})}
     text_ids = sorted({key for item in text for key in item["evidence"]})
     coverage["text"] = {"status": "从画面读取" if text else "未提取", "read": text_ids,
                         "source": "原帧", "supported": sorted(supported.intersection(text_ids))}
-    coverage["audio"] = {"status": transcript["status"], "sent": [], "read": [], "supported": []}
+    coverage["audio"] = sound_coverage(transcript, media["range"], supported)
     coverage["read_unknown"] = sorted(set(reply["sent"]) - set(reply["read"]))
-    coverage.update(extra_cost_cny=0, sent=reply["sent"], read=reply["read"], supported=sorted(supported),
+    coverage.update(extra_cost_cny=0, sent=reply["sent"], read=reply["read"],
+                    supported=sorted(supported.intersection(frames)),
                     claims=reply["claims"], status=reply["status"], gaps=reply["gaps"], usage=usage)
     start, end = media["range"]
     lines.extend([f"任务状态　{reply['status']}", f"问题　{quoted(media['question'])}",
                   f"原片范围　[{start}, {end}) 秒。只核验已读证据，采样之间可能有遗漏。",
-                  f"声音　{transcript['status']}", "缺口与影响　" + quoted("、".join(reply["gaps"]) or "无已知关键缺口"),
+                  f"声音　[核听记录](transcript.json)　{transcript['status']}，未听区间 {coverage['audio']['unheard']}",
+                  "缺口与影响　" + quoted("、".join(reply["gaps"]) or "无已知关键缺口"),
                   f"本地提取 {len(frames)} 帧，提交 {len(reply['sent'])} 帧，确认读取 {len(reply['read'])} 帧。",
                   "工具　" + quoted("，".join(media["tools"].values())),
                   "本地脚本新增费用 0 元。可见用量　" + quoted(json.dumps(usage, ensure_ascii=False)),
                   "[时间线](timeline.md) · [覆盖记录](coverage.json) · [素材版本](media.json)"])
+    lines.extend(sound_summary(transcript))
     from review import supplement
     lines.extend(supplement(run, media, reply))
     save(run / "timeline.json", events)
     save(run / "text.json", {"status": "按事件记录" if text else "未提取", "items": text})
     save(run / "transcript.json", transcript)
     save(run / "coverage.json", coverage)
-    (run / "timeline.md").write_text(chronology(events, frames, media["range"]), encoding="utf-8")
+    (run / "timeline.md").write_text(chronology(events, frames, media["range"], sounds), encoding="utf-8")
     path = run / "report.md"
     path.write_text("\n\n".join(lines) + "\n", encoding="utf-8")
     return {"run": str(run), "report": str(path), "status": reply["status"]}
