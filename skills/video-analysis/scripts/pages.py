@@ -1,8 +1,10 @@
 """Build paginated comic previews without equating extraction with reading."""
 import argparse
 from bisect import bisect_left
+from difflib import SequenceMatcher
 import json
 import os
+import re
 import subprocess
 import sys
 
@@ -181,6 +183,55 @@ def ocr(run, media, args):
     return data
 
 
+def glyphs(raw):
+    """Keep 1-based positions in the original, including the gap after its last character."""
+    positions = [i for i, char in enumerate(raw, 1) if not char.isspace()]
+    return "".join(raw.split()), positions + [len(raw) + 1]
+
+
+def compare_line(text, text_at, raw):
+    candidate, ocr_at = glyphs(raw)
+    matcher = SequenceMatcher(None, text, candidate, autojunk=False)
+    # A possible speaker label should not swallow a disagreement on the first spoken glyph.
+    prefix = ""
+    label = re.match(r"[^\W\d_]+[：:](?=.)", text)
+    if label:
+        body = SequenceMatcher(None, text[label.end():], candidate, autojunk=False)
+        if body.ratio() > matcher.ratio():
+            prefix, text, matcher = label.group(), text[label.end():], body
+    differences = [
+        {"text_at": text_at[len(prefix) + i], "text": text[i:j],
+         "ocr_at": ocr_at[k], "ocr": candidate[k:end]}
+        for tag, i, j, k, end in matcher.get_opcodes() if tag != "equal"
+    ]
+    return dict(ocr=raw, prefix=prefix, differences=differences, similarity=matcher.ratio())
+
+
+def compare(run, media, args):
+    text, text_at = glyphs(args.text)
+    if not text:
+        raise ValueError("请输入待核原文")
+    frame, _ = frame_in(run, args.frame, media["range"])
+    candidates = []
+    for record, result in enumerate(text_ledger(run, media)["ocr"], 1):
+        if result["id"] != args.frame:
+            continue
+        if result["time"] != frame["time"] or result["sha256"] != frame["sha256"]:
+            raise ValueError("识字原帧或范围已变更")
+        if result["status"] != "识别候选":
+            continue
+        if not isinstance(result["lines"], list):
+            raise ValueError("识字候选行格式有误")
+        for line, raw in enumerate(result["lines"], 1):
+            if raw.strip():
+                candidates.append(dict(record=record, line=line, **compare_line(text, text_at, raw)))
+    candidates.sort(key=lambda c: -c["similarity"])
+    return dict(status="待复核" if candidates else "无识别候选",
+                id=args.frame, time=frame["time"], path=frame["path"],
+                text=args.text, candidates=candidates,
+                review="请回看原图，局部放大分歧字及相邻字，核对偏旁和漏字。OCR 不能判定正误。")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(required=True)
@@ -195,6 +246,11 @@ def main():
     recognize.add_argument("run")
     recognize.add_argument("--frame", required=True)
     recognize.set_defaults(func=ocr)
+    comparison = commands.add_parser("compare")
+    comparison.add_argument("run")
+    comparison.add_argument("--frame", required=True)
+    comparison.add_argument("--text", required=True)
+    comparison.set_defaults(func=compare)
     args = parser.parse_args()
     try:
         run = local_path(args.run)

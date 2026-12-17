@@ -40,6 +40,89 @@ class ComicPages(unittest.TestCase):
         self.cli("scan", run)
         return run
 
+    def with_ocr(self, *lines):
+        run = self.prepare("--last", "2")
+        frames = load(run / "coverage.json")["frames"]
+        ledger = {"version": load(run / "media.json")["version"], "items": [], "ocr": []}
+        # Fixed OCR observations make the CLI test independent of installed language packs.
+        for frame, candidates in zip(frames, [lines, ["小陶：我们明早启程"]]):
+            ledger["ocr"].append(dict(id=frame["id"], time=frame["time"], sha256=frame["sha256"],
+                                      tool="Windows.Media.Ocr zh-Hans-CN", status="识别候选",
+                                      lines=candidates))
+        (run / "text.json").write_text(json.dumps(ledger), encoding="utf-8")
+        return run, frames[0]
+
+    def test_compare_locates_a_homophone_on_the_requested_frame_without_confirming_it(self):
+        run, frame = self.with_ocr("其他文字", "我 们 明 早 起 程")
+        before = {p: p.read_bytes() for p in run.glob("*.json")}
+        result = self.cli("compare", run, "--frame", frame["id"], "--text", "小陶：我们明早启程")
+        self.assertEqual(result["status"], "待复核")
+        self.assertEqual((result["path"], result["time"]), (frame["path"], 6.75))
+        self.assertIn("原图", result["review"])
+        row = result["candidates"][0]
+        self.assertEqual((row["line"], row["ocr"]), (2, "我 们 明 早 起 程"))
+        self.assertIn({"text_at": 8, "text": "启", "ocr_at": 9, "ocr": "起"}, row["differences"])
+        self.assertEqual(before, {p: p.read_bytes() for p in run.glob("*.json")})
+
+    def test_compare_blocks_stale_or_unauthorized_evidence_before_returning_any_text(self):
+        run, frame = self.with_ocr("禁止泄露的候选")
+
+        def blocked():
+            result = self.cli("compare", run, "--frame", frame["id"], "--text", "待核原文", ok=False)
+            self.assertEqual(result["status"], "分析受阻")
+            self.assertEqual(set(result), {"status", "error"})
+
+        ledger = load(run / "text.json")
+        media = load(run / "media.json")
+        for name, reason, changed in [
+            ("text", "hash", dict(ledger, ocr=ledger["ocr"] + [dict(ledger["ocr"][0], sha256="bad")])),
+            ("text", "time", dict(ledger, ocr=[dict(ledger["ocr"][0], time=media["range"][1])])),
+            ("text", "lines", dict(ledger, ocr=[dict(ledger["ocr"][0], lines="损坏记录")])),
+            ("text", "version", dict(ledger, version="other")),
+            ("media", "range", dict(media, range=[7, 8])),
+            ("media", "permission", dict(media, local_only=True)),
+        ]:
+            path = run / (name + ".json")
+            original = path.read_bytes()
+            path.write_text(json.dumps(changed), encoding="utf-8")
+            with self.subTest(reason=reason):
+                blocked()
+            path.write_bytes(original)
+        image = run / frame["path"]
+        original = image.read_bytes()
+        image.write_bytes(b"changed frame")
+        blocked()
+        image.write_bytes(original)
+        self.video.write_bytes(b"changed version")
+        blocked()
+
+    def test_compare_needs_nonempty_text_and_an_actual_ocr_line(self):
+        run, frame = self.with_ocr("   ")
+        ledger = load(run / "text.json")
+        command = ("compare", run, "--frame", frame["id"], "--text")
+        for status in ("识别候选", "本机 OCR 不可用", None):
+            if status:
+                ledger["ocr"][0]["status"] = status
+                (run / "text.json").write_text(json.dumps(ledger), encoding="utf-8")
+            else:
+                (run / "text.json").unlink()
+            with self.subTest(status=status):
+                result = self.cli(*command, "风向")
+                self.assertEqual(result["status"], "无识别候选")
+                self.assertEqual(result["candidates"], [])
+                self.assertIn("原图", result["review"])
+        self.cli(*command, "   ", ok=False)
+
+    def test_compare_separates_a_possible_speaker_prefix_from_a_changed_first_character(self):
+        run, frame = self.with_ocr("老师", "再 等 一 下", "在 等 一 下")
+        result = self.cli("compare", run, "--frame", frame["id"], "--text", "值班老师：在等一下")
+        self.assertEqual(result["status"], "待复核")
+        same, near = result["candidates"][:2]
+        self.assertEqual((same["line"], same["differences"]), (3, []))
+        self.assertEqual(near["prefix"], "值班老师：")
+        self.assertEqual(near["differences"], [
+            {"text_at": 6, "text": "在", "ocr_at": 1, "ocr": "再"}])
+
     def test_direct_report_does_not_hide_unread_pages(self):
         run = self.prepare()
         self.cli("build", run)
