@@ -10,15 +10,7 @@ import sys
 import tempfile
 
 from evidence import check_range, load, validate
-from media import local_path, verify_sources
-
-try:
-    from media import input_args
-except ImportError:  # Plain-video installations before the cache adapter
-    from media import LOCAL
-
-    def input_args(path):
-        return [*LOCAL, "-i", local_path(path)]
+from media import input_args, local_path, verify_sources
 
 
 def decode(run, media):

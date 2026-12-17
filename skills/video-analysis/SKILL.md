@@ -25,6 +25,7 @@ description: "Use when asked to analyze a local video or Bilibili desktop offlin
 
 ## 按任务选步骤
 
+- **B 站离线缓存**　先读[缓存选片](references/cache.md)。只把用户框选的可见属性作为条件，完整标题与截断的开头分开处理。每个匹配项产生独立工作目录，逐片处理。
 - **全片与事件检索**　先读[时间线与定位](references/timeline.md)。准备后、归档前先扫描。长片的首轮取图加大时间间隔，仅作导航，再核对局部变化、首尾与接缝。未核实的空隙会影响“首次”判断。
 - **证据不足**　归档前按[逐题补看](references/review.md)登记已查证据、关键性和各次新增。仅对获准裁片调用插件，记录实际调用并清理临时文件。不要以插件作答替代原片复核。
 

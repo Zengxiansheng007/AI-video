@@ -6,15 +6,7 @@ import sys
 import uuid
 
 from evidence import check_range, load, quoted, save
-from media import execute, local_path, probe, sha256, verify_sources
-
-try:
-    from media import input_args
-except ImportError:  # Local videos without the cache adapter
-    from media import LOCAL
-
-    def input_args(path):
-        return [*LOCAL, "-i", local_path(path)]
+from media import execute, input_args, local_path, probe, sha256, verify_sources
 
 
 def frame_in(run, key, allowed):
